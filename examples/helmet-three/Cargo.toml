@@ -1,0 +1,9 @@
+[package]
+name = "helmet-three"
+description = "ThreeRT Helmet (three.js): the DamagedHelmet pet rendered by three.js's WebGPURenderer, the reference for examples/helmet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+threert-desktop = { workspace = true }

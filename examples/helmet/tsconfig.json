@@ -7,8 +7,17 @@
     "noEmit": true,
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
-    "lib": ["ES2024", "DOM", "DOM.Iterable"],
-    "types": []
+    "lib": [
+      "ES2024",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "@webgpu/types"
+    ]
   },
-  "include": ["./app/**/*.ts"]
+  "include": [
+    "./app/**/*.ts",
+    "../../packages/lite/src/**/*.ts"
+  ]
 }

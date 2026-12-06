@@ -1,7 +1,7 @@
 // Build the examples: the ThreeRT runtime (web platform + WebGPU, from the vendor/ThreeRT
 // submodule), each example's app bundle and resources into out/<id>/, then (with --app) the native
 // binary and out/<Name>.app.
-//   node build.mjs [hotline|helmet ...] [--app] [--release] [--debug]
+//   node build.mjs [hotline|helmet|helmet-three ...] [--app] [--release] [--debug]
 // With no example named, builds all of them.
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
@@ -25,6 +25,8 @@ const EXAMPLES = {
   <key>NSSpeechRecognitionUsageDescription</key><string>Hotline turns what you say into a prompt for your coding agent (on-device where available).</string>`,
   },
   helmet: { name: "Helmet", display: "ThreeRT Helmet", bundleId: "dev.threert.helmet", plist: "" },
+  // the same pet drawn by three.js: the pixel reference for lite, and a benchmark data point
+  "helmet-three": { name: "HelmetThree", display: "ThreeRT Helmet (three.js)", bundleId: "dev.threert.helmet-three", plist: "", assets: "examples/helmet/assets", skip: ["studio.pmrem"], entitlements: "examples/helmet/Helmet.entitlements" },
 };
 const picked = args.filter((a) => !a.startsWith("--"));
 for (const p of picked) if (!EXAMPLES[p]) { console.error(`unknown example ${p} (have: ${Object.keys(EXAMPLES).join(", ")})`); process.exit(1); }
@@ -79,7 +81,9 @@ for (const id of ids) {
     }
   }
   // shipped assets (prepared meshes, the helmet's glTF) go into the resources as they are
-  if (existsSync(join(here, "assets"))) cpSync(join(here, "assets"), out, { recursive: true });
+  const assets = ex.assets ? join(root, ex.assets) : join(here, "assets");
+  if (existsSync(assets)) cpSync(assets, out, { recursive: true, filter: (src) => !(ex.skip ?? []).some((n) => src.endsWith("/" + n)) });
+  for (const n of ex.skip ?? []) rmSync(join(out, n), { force: true });
   const extra = existsSync(join(out, "plugins")) ? `, plugins: ${readdirSync(join(out, "plugins")).join(", ")}` : "";
   console.log(`[${id}] js: runtime.js ${kib(join(out, "runtime.js"))}, app.js ${kib(join(out, "app.js"))}${extra}`);
 
@@ -118,11 +122,12 @@ for (const id of ids) {
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
-  <key>NSHighResolutionCapable</key><true/>${ex.plist}
+  <key>NSHighResolutionCapable</key><true/>
+  <key>LSEnvironment</key><dict><key>MallocLargeCache</key><string>0</string></dict>${ex.plist}
 </dict></plist>
 `);
   // ad-hoc signature with the example's entitlements: allow-jit is what lets JavaScriptCore JIT
-  const ent = join(here, `${ex.name}.entitlements`);
+  const ent = ex.entitlements ? join(root, ex.entitlements) : join(here, `${ex.name}.entitlements`);
   const sign = (p) => execFileSync("codesign", ["--force", "--sign", "-", "--entitlements", ent, p], { stdio: "inherit" });
   if (existsSync(join(app, "Contents", "MacOS", "hotline-voice"))) sign(join(app, "Contents", "MacOS", "hotline-voice"));
   sign(app);

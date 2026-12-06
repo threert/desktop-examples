@@ -22,6 +22,7 @@ const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
 const APPS = {
   helmet: { name: "Helmet", scenarios: "idle,spin", config: null },
+  "helmet-three": { name: "HelmetThree", scenarios: "idle,spin", config: null },
   hotline: {
     name: "Hotline", scenarios: "idle,work",
     // onboarded, the offline demo agent, voice off: nothing waits on a network or a microphone
@@ -29,6 +30,8 @@ const APPS = {
   },
 };
 const id = opt("--app", "helmet");
+/** extra app arguments for a variant, e.g. --variant tex1024 → --scene tex1024 */
+const variant = opt("--variant", null);
 const spec = APPS[id];
 if (!spec) { console.error(`--app ${id}: have ${Object.keys(APPS).join(", ")}`); process.exit(1); }
 const targets = opt("--targets", "native,electron").split(",");
@@ -75,7 +78,7 @@ function launch(target, scenario, dataDir) {
   rmSync(dataDir, { recursive: true, force: true });
   mkdirSync(dataDir, { recursive: true });
   if (spec.config) writeFileSync(join(dataDir, "config.json"), JSON.stringify(spec.config()));
-  const common = ["--data-dir", dataDir, "--bench", scenario];
+  const common = ["--data-dir", dataDir, "--bench", scenario, ...(variant ? ["--scene", variant] : [])];
   const t0 = Date.now();
   const child = target === "native"
     ? spawn(join(root, `out/${spec.name}.app/Contents/MacOS/${id}`), common, { stdio: ["ignore", "pipe", "pipe"] })
@@ -163,13 +166,13 @@ const sizes = {
   electron: du(join(root, "electron/node_modules/electron/dist/Electron.app")) + du(join(root, "out", id)) + du(join(root, "examples", id, "electron")),
 };
 const report = {
-  app: id, date: new Date().toISOString(), reps, settle, duration, summary, sizes,
+  app: id, variant, date: new Date().toISOString(), reps, settle, duration, summary, sizes,
   machine: execFileSync("sysctl", ["-n", "machdep.cpu.brand_string"]).toString().trim(),
   os: execFileSync("sw_vers", ["-productVersion"]).toString().trim(),
   electron: "44.10.2", results,
 };
 mkdirSync(join(root, "bench", "results"), { recursive: true });
-const file = join(root, "bench", "results", `${id}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`);
+const file = join(root, "bench", "results", `${id}${variant ? "-" + variant : ""}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`);
 writeFileSync(file, JSON.stringify(report, null, 2));
 console.log(`sizes: native ${sizes.native.toFixed(1)} MiB, electron ${sizes.electron.toFixed(1)} MiB`);
 console.log(`wrote ${file}`);

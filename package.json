@@ -6,11 +6,12 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "typecheck": "tsc -p examples/hotline && tsc -p examples/helmet"
+    "typecheck": "tsc -p packages/lite && tsc -p examples/hotline && tsc -p examples/helmet && tsc -p examples/helmet-three"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/three": "0.187.0",
+    "@webgpu/types": "^0.1.74",
     "esbuild": "^0.28.2",
     "three": "0.187.0",
     "typescript": "^5.9.3"

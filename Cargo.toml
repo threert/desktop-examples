@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["host", "examples/hotline", "examples/helmet"]
+members = ["host", "examples/hotline", "examples/helmet", "examples/helmet-three"]
 # ThreeRT's own crates are path dependencies inside the submodule, not members
 exclude = ["vendor"]
 

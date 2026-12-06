@@ -172,6 +172,24 @@ fn parse_opts(spec: &Spec) -> Opts {
     }
 }
 
+static TOOLS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Runs right after the runtime: keeps count of the page's pending animation-frame callbacks, so
+/// the host can tell a frame the page will draw from a wake-up nobody asked a picture of (a
+/// redraw request, an occlusion change, a request the page cancelled) and skip acquiring a
+/// drawable for the latter.
+const PRELUDE: &str = r#"(() => {
+  const raf = globalThis.requestAnimationFrame, caf = globalThis.cancelAnimationFrame;
+  const pending = new Set();
+  globalThis.requestAnimationFrame = function (cb) {
+    const id = raf.call(globalThis, (t) => { pending.delete(id); cb(t); });
+    pending.add(id);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = function (id) { pending.delete(id); caf.call(globalThis, id); };
+  globalThis.__desktop_pendingFrames = () => pending.size;
+})();"#;
+
 fn install_sys(c: Ctx, sys: Value) {
     let def = |name: &str, f: Value| sys.set(c, name, f);
     def("now", c.function(|c, _, _| Ok(c.num(rt::page_now()))));
@@ -223,6 +241,18 @@ fn install_sys(c: Ctx, sys: Value) {
     def("storageGet", c.function(|c, _, _| Ok(c.null())));
     def("storageSet", c.function(|c, _, _| Ok(c.undefined())));
     def("resource", c.function(|c, _, _| Ok(c.null())));
+    // tools and tests (--test only): write bytes to a file, e.g. a baked asset or a capture
+    def("writeFile", c.function(|c, _, a| {
+        if !TOOLS.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("writeFile is only available to --test scripts".into());
+        }
+        let path = a.first().map(|v| v.to_string(c)).unwrap_or_default();
+        let Some(bytes) = a.get(1).and_then(|v| v.bytes(c)).map(|b| b.to_vec()) else { return Ok(c.bool(false)) };
+        if let Some(dir) = std::path::Path::new(&path).parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        Ok(c.bool(std::fs::write(&path, bytes).is_ok()))
+    }));
     for name in ["navigate", "shell"] {
         def(name, c.function(|c, _, _| Ok(c.undefined())));
     }
@@ -342,6 +372,7 @@ impl Page {
             webgpu::set_window_target(t, w, h);
         }
         c.eval(&runtime, "runtime.js").map_err(|e| format!("runtime.js: {e}"))?;
+        c.eval(PRELUDE, "desktop-prelude.js").map_err(|e| format!("prelude: {e}"))?;
         c.eval(&app, "app.js").map_err(|e| format!("app.js: {e}"))?;
         let _ = webgpu::end_window_frame();
         if let Some(t) = &o.test {
@@ -484,6 +515,8 @@ struct App {
     exit: Option<i32>,
     modifiers: winit::keyboard::ModifiersState,
     buttons_down: u32,
+    /// wake-ups that would have drawn nothing (no drawable acquired)
+    skipped: u64,
 }
 
 impl App {
@@ -654,6 +687,15 @@ impl App {
     fn render(&mut self, now: f64) {
         let Some(page) = &self.page else { return };
         let c = page.ctx();
+        // nothing will draw (no frame callbacks pending): don't acquire a drawable for it
+        let pending = call_page(c, "__desktop_pendingFrames", &[]).map(|v| v.to_num(c)).unwrap_or(1.0);
+        if pending < 1.0 && SHOT.with(|s| s.borrow().is_none()) {
+            self.skipped += 1;
+            if debug() {
+                say!("frame skipped: nothing to draw ({} so far)", self.skipped);
+            }
+            return;
+        }
         let Some(w) = self.win.as_mut() else { return };
         let frame = match w.surface.get_current_texture() {
             Ok(f) => f,
@@ -906,10 +948,32 @@ impl ApplicationHandler<UserEvent> for App {
     }
 }
 
+/// macOS malloc keeps freed large blocks in a cache, dirty: after loading (decoded 2048² images
+/// and their upload copies are 16 MB each) that is ~200 MB of footprint holding nothing. The
+/// cache can only be turned off before malloc starts, by environment, so the host restarts itself
+/// once with it (the app bundle's Info.plist sets it too, so a Finder launch needs no restart).
+#[cfg(target_os = "macos")]
+fn without_malloc_large_cache() {
+    use std::os::unix::process::CommandExt;
+    const VAR: &str = "MallocLargeCache";
+    if std::env::var_os(VAR).is_some() {
+        // set for this process; don't hand it down to agents and other children
+        unsafe { std::env::remove_var(VAR) };
+        return;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let err = std::process::Command::new(exe).args(std::env::args_os().skip(1)).env(VAR, "0").exec();
+        eprintln!("[desktop] restart without the malloc large cache failed: {err}");
+    }
+}
+
 /// Run the pet: parse the command line, open the window (or render headless) and never return.
 pub fn run(spec: Spec) -> ! {
+    #[cfg(target_os = "macos")]
+    without_malloc_large_cache();
     let o = parse_opts(&spec);
     let _ = SPEC.set(spec);
+    TOOLS.store(o.test.is_some(), std::sync::atomic::Ordering::Relaxed);
     if o.reset {
         bridge::reset_data(&o);
     }
@@ -959,6 +1023,7 @@ pub fn run(spec: Spec) -> ! {
         exit: None,
         modifiers: Default::default(),
         buttons_down: 0,
+        skipped: 0,
     };
     if let Err(e) = el.run_app(&mut app) {
         say!("event loop: {e}");
