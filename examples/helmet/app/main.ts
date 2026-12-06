@@ -30,21 +30,35 @@ async function main() {
 
   // ---- light: the environment three's PMREMGenerator made from RoomEnvironment (baked by
   // examples/helmet-three/tools/bake-env.js), plus the key light
-  const env = desktop.readBinary("studio.pmrem");
+  // (file buffers are dropped as soon as they are on the GPU: the page's long-lived closures share
+  // this scope, and anything still referenced here would stay in memory for the pet's lifetime)
+  let env = desktop.readBinary("studio.pmrem");
   if (!env) throw new Error("studio.pmrem missing from the resources");
   r.loadEnvironment(env, 1);
+  env = null;
   r.lights = [{ color: rgb(SCENE.light.color), intensity: SCENE.light.intensity, position: [...SCENE.light.position], target: [0, 0, 0] }];
 
   // ---- the helmet, centred, its largest side 2 units (three's Box3.setFromObject, step by step)
   const t0 = performance.now();
-  const buf = desktop.readBinary("DamagedHelmet.glb");
+  let buf = desktop.readBinary("DamagedHelmet.glb");
   if (!buf) throw new Error("DamagedHelmet.glb missing from the resources");
   const gltf = parseGlb(buf);
-  const bitmaps = await Promise.all(gltf.images.map((im) => decodeImage(im.bytes, im.mime)));
+  buf = null;
+  // Variants (`--scene …`), none pixel-identical to the reference:
+  //   tex1024: textures decoded at 1024² (a quarter of the texture memory)
+  //   astc4x4 / astc8x8: the reference's own mip chains, ASTC-compressed (assets/astc-*, made by
+  //   tools/astc-pack.py): 4× / 16× less texture memory, no JPEG decoding at start
+  //   astc (= astc4x4-1024, shipped): the same from the 1024² level down (16× less), which a
+  //   360-pt window hardly ever samples above: 75 MB at rest instead of 178, first frame in 60 ms
+  const variant = (desktop.info().scene ?? "").replace(/^astc$/, "astc4x4-1024");
+  const maxSize = variant === "tex1024" ? 1024 : undefined;
+  const astc = /^astc(\d+x\d+(?:-\d+)?)$/.exec(variant)?.[1] ?? null;
+  let packs = astc && r.supports("astc") ? gltf.images.map((_, i) => desktop.readBinary(`astc-${astc}/${i}.ltx`)) : null;
+  if (astc && !packs?.every(Boolean)) console.log(`[helmet] ASTC ${astc} unavailable here: using the JPEGs`);
+  let compressed = packs?.every(Boolean) ? packs as ArrayBuffer[] : null;
+  packs = null;
+  const bitmaps = compressed ? [] : await Promise.all(gltf.images.map((im) => decodeImage(im.bytes, im.mime)));
   const loadMs = performance.now() - t0;
-  // `--scene tex1024`: textures at 1024² (a quarter of the texture memory). Not pixel-identical
-  // to the reference: the top level is gone and the resize is the image decoder's, not the mip pass
-  const maxSize = desktop.info().scene === "tex1024" ? 1024 : undefined;
   const textures = new Map<string, Texture>();
   // shrink while decoding: a full-size texture, once on the GPU, keeps its memory even destroyed
   if (maxSize) for (let i = 0; i < bitmaps.length; i++) {
@@ -56,7 +70,8 @@ async function main() {
   }
   for (const m of gltf.materials) for (const [ref, srgb] of [[m.baseMap, true], [m.metalRoughMap, false], [m.normalMap, false], [m.aoMap, false], [m.emissiveMap, true]] as const) {
     if (!ref || textures.has(`${ref.image}:${srgb}`)) continue;
-    textures.set(`${ref.image}:${srgb}`, r.texture(bitmaps[ref.image], { srgb, anisotropy: 8, wrapS: ref.wrapS, wrapT: ref.wrapT }));
+    const o = { srgb, anisotropy: 8, wrapS: ref.wrapS, wrapT: ref.wrapT };
+    textures.set(`${ref.image}:${srgb}`, compressed ? r.compressedTexture(compressed[ref.image], o) : r.texture(bitmaps[ref.image], o));
   }
   const tex = (ref: { image: number } | null, srgb: boolean) => (ref ? textures.get(`${ref.image}:${srgb}`)! : null);
   const materials: Material[] = gltf.materials.map((m) => r.material({
@@ -100,6 +115,8 @@ async function main() {
   turn.add(model);
   const helmet = parts.map(({ obj, prim }) => ({ obj, prim, mesh: r.add(r.geometry({ positions: prim.positions, normals: prim.normals!, uvs: prim.uvs, indices: prim.indices }), materials[prim.material]) }));
   const visor = materials[0];
+  compressed = null;
+  gltf.images.length = 0; // views into the GLB's buffer: decoded and uploaded by now
 
   // ---- the stand (three's geometry generators: the same vertices as the reference)
   const S = SCENE;
@@ -162,6 +179,33 @@ async function main() {
       return { x: (v.x + 1) / 2 * W, y: (1 - v.y) / 2 * H };
     },
     afterFirstFrame() { for (const b of bitmaps) b.close(); closeImage.close(); },
+    hooks: {
+      /** Every map's full mip chain as the GPU holds it (RGBA8, the bytes as stored: sRGB-encoded
+       *  for colour maps), for tools/astc-pack.py. */
+      async exportTextures(): Promise<{ image: number; srgb: boolean; levels: { width: number; height: number; bytes: Uint8Array }[] }[]> {
+        const out = [];
+        for (const [key, t] of textures) {
+          const [image, srgb] = key.split(":");
+          const levels = [];
+          for (let l = 0; l < t.texture.mipLevelCount; l++) {
+            const w = Math.max(1, t.texture.width >> l), h = Math.max(1, t.texture.height >> l);
+            const bpr = Math.ceil((w * 4) / 256) * 256;
+            const buf = r.device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+            const enc = r.device.createCommandEncoder();
+            enc.copyTextureToBuffer({ texture: t.texture, mipLevel: l }, { buffer: buf, bytesPerRow: bpr, rowsPerImage: h }, [w, h, 1]);
+            r.device.queue.submit([enc.finish()]);
+            await buf.mapAsync(GPUMapMode.READ);
+            const src = new Uint8Array(buf.getMappedRange().slice(0));
+            buf.unmap(); buf.destroy();
+            const bytes = new Uint8Array(w * h * 4);
+            for (let y = 0; y < h; y++) bytes.set(src.subarray(y * bpr, y * bpr + w * 4), y * w * 4);
+            levels.push({ width: w, height: h, bytes });
+          }
+          out.push({ image: Number(image), srgb: srgb === "true", levels });
+        }
+        return out;
+      },
+    },
   };
   runPet(view, { tag: "helmet", loadMs });
 }

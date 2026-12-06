@@ -137,3 +137,13 @@ Raw data: `results/*.json`.
    pass of five draws costs 5.7–7.0 % of a core at 60 fps in the headless host; the lite helmet
    costs 6.5–7.4 %, three.js 10.9–11.0 %. Below lite, the time is the runtime's (JS-side command
    encoding, the bridge, wgpu, the Metal driver): that is where the next gains are.
+10. **Compressed textures cut both memory and start-up.** The helmet's five 2048² maps with mips
+    are 112 MB as RGBA8. ASTC 4×4 from the 1024² level down (the top level is almost never
+    sampled in a 360-pt window) is 6.7 MB on the GPU and on disk, needs no JPEG decoding, and
+    stays within 2 levels of the reference on 97–98 % of the pixels: 75 MB at rest instead of
+    178 MB, the first frame after ~60 ms instead of ~225 ms (lite's `--scene astc`).
+11. **A resting page never collects its garbage.** JavaScriptCore collects as the page
+    allocates; a pet at rest allocates nothing, so its loading garbage (file buffers, decoded
+    data) stays. The host now asks for a collection 3 s after the first frame, and the app drops
+    its references to file buffers once they are uploaded: −4 MB for the default helmet, the
+    rest of the ASTC files for `--scene astc`.

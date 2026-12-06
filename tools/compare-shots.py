@@ -18,9 +18,13 @@ for name in sorted(os.listdir(a_dir)):
     maxd = max(v for v, n in enumerate(hist) if n)
     mean = sum(v * n for v, n in enumerate(hist)) / total
     # pixels with any channel different
-    px = sum(1 for p in zip(*(band.getdata() for band in bands)) if max(p) > 0)
+    per_px = [max(p) for p in zip(*(band.get_flattened_data() if hasattr(band, "get_flattened_data") else band.getdata() for band in bands))]
+    px = sum(1 for v in per_px if v > 0)
+    n = a.size[0] * a.size[1]
+    close = sum(1 for v in per_px if v <= 2)
+    far = sum(1 for v in per_px if v > 32)
     worst = max(worst, maxd)
-    print(f"{name:12s} identical px {100 - 100 * px / (a.size[0] * a.size[1]):7.3f} %  differing px {px:6d}  max Δ {maxd:3d}  mean Δ {mean:.4f}  Δ>2: {sum(hist[3:])} values")
+    print(f"{name:12s} identical px {100 - 100 * px / n:7.3f} %  within 2 levels {100 * close / n:7.3f} %  >32 levels {far:5d} px  max Δ {maxd:3d}  mean Δ {mean:.4f}")
     if diff_dir and px:
         os.makedirs(diff_dir, exist_ok=True)
         amp = Image.merge("RGB", bands[:3]).point(lambda v: min(255, v * 32))

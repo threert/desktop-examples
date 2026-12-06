@@ -29,6 +29,7 @@ r.render();
 | material | metal/roughness PBR: base colour, metal-roughness, normal, occlusion and emissive maps (any subset), factors, opaque / mask / blend, double-sided |
 | light | image-based (a PMREM cube) + up to four directional lights |
 | output | 4× MSAA into RGBA16F, then an output pass: ACES (three's fit) or none, sRGB, premultiplied alpha for a transparent canvas |
+| textures | RGBA8 with three's mip pass, or block-compressed chains (ASTC, BC) from `.ltx` files |
 | UI | sprites: textured quads in window pixels (a close button, text drawn on a canvas) |
 | not (yet) | shadows, skinning and morph targets, point/spot lights, transmission/clearcoat, post-processing, node materials |
 
@@ -86,17 +87,36 @@ visor flash, the close button shown …) in both apps; `tools/compare-shots.py` 
 per level. `bake-env.js` writes one from three's `PMREMGenerator.fromScene(RoomEnvironment)`;
 any cube with GGX-prefiltered mips (roughness r at mip `maxMip · r · (2 − r)`) works.
 
-## Memory
+## Textures and memory
 
-At rest the helmet app holds 182 MB (three.js version: 246 MB): 146 MB is GPU memory — five
-2048² textures with mips (112 MB), the MSAA/HDR targets (~29 MB), the environment (4 MB). With
-`--scene tex1024` the app decodes the textures at 1024² instead: 102 MB, at a small cost in
-fidelity (77–82 % of pixels identical to the reference, mean difference 0.13–0.26 levels).
-A compressed path (ASTC, which Apple GPUs and Chromium support) would cut texture memory by
-another 4–8× at the same resolution; it needs an encoder at build time (not set up yet).
+`r.texture(bitmap, …)` uploads a decoded image and builds its mips the way three.js does (that is
+what keeps the default pixel-identical). `r.compressedTexture(ltx, …)` takes a block-compressed
+chain instead: a `.ltx` file (`"LTX1"`, a JSON header {format, width, height, levels}, then the
+levels' blocks) made by `tools/astc-pack.py` from the reference's own mip chains with Arm's
+astcenc. `r.supports("astc")` tells whether the GPU takes ASTC (Apple GPUs do, natively and in
+Chromium). WebGPU wants a compressed texture's size to be a multiple of the block, so a 2048²
+texture can use 4×4 or 8×8 blocks (not 6×6).
+
+The helmet at rest, measured (screen locked, `footprint`), against the three.js reference shots:
+
+| textures (`--scene`) | first frame | at rest | texture memory | pixels within 2 levels of the reference | pixels off by more than 32 |
+|---|---|---|---|---|---|
+| 2048² JPEG, three's mips (default) | 224 ms | 178 MB | 112 MB | 100 % (byte-identical) | 0 |
+| **`astc`: ASTC 4×4 from the 1024² level** | **59 ms** | **75 MB** | 6.7 MB | 97.0–97.8 % | 26–42 |
+| `tex1024`: decoded at 1024² | 193 ms | 99 MB | 28 MB | 96.7–97.8 % | 26–266 |
+| ASTC 4×4, full chain (not shipped) | 65 ms | 130 MB | 27 MB | 97.1–98.2 % | 25–41 |
+| ASTC 8×8, full chain (not shipped) | 57 ms | 80 MB | 6.7 MB | 87.7–89.3 % | 279–616 |
+
+(Four poses: rest, front, side, visor flash. The mean difference is 0.15–0.18 of a level for `astc`.)
+The 2048² level is almost never sampled in a 360-pt window, so leaving it out costs nothing that
+shows; compression without decoding makes the first frame four times sooner. The full 4×4 chain
+keeps ~30 MB of file buffers in the JavaScript heap a while longer (they are released when
+JavaScriptCore next collects).
 
 ## Notes
 
 * A destroyed GPU texture keeps its memory in this runtime (wgpu/Metal): build at the final size.
+* Drop file buffers once they are on the GPU: a pet's long-lived closures share the loading
+  scope, and whatever it still references stays for the pet's lifetime.
 * lite stays a library over plain WebGPU: the same app runs in the ThreeRT desktop host and in
   Chromium (the helmet's Electron baseline).

@@ -272,6 +272,36 @@ export class Renderer {
     return { texture, view: texture.createView(), sampler };
   }
 
+  /** Whether the device takes ASTC (Apple GPUs; Chromium on them) or BC textures. */
+  supports(kind: "astc" | "bc"): boolean {
+    return this.device.features.has(kind === "astc" ? "texture-compression-astc" : "texture-compression-bc");
+  }
+
+  /** A block-compressed texture with its mip chain, from a .ltx file (tools/astc-pack.py). */
+  compressedTexture(buf: ArrayBuffer, o: TextureOptions = {}): Texture {
+    const dv = new DataView(buf);
+    if (dv.getUint32(0, true) !== 0x3158544c) throw new Error("not a .ltx texture");
+    const jsonLen = dv.getUint32(4, true);
+    const h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, jsonLen))) as { format: GPUTextureFormat; width: number; height: number; levels: [number, number, number, number][] };
+    const m = /^astc-(\d+)x(\d+)-/.exec(h.format) ?? (/^bc/.test(h.format) ? [null, "4", "4"] : null);
+    if (!m) throw new Error(`unsupported .ltx format ${h.format}`);
+    const bw = Number(m[1]), bh = Number(m[2]);
+    if (!this.supports(h.format.startsWith("astc") ? "astc" : "bc")) throw new Error(`${h.format}: not supported by this GPU`);
+    const texture = this.device.createTexture({ size: [h.width, h.height, 1], mipLevelCount: h.levels.length, format: h.format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    const data = 8 + jsonLen;
+    h.levels.forEach(([off, size, w, hh], level) => {
+      const bx = Math.ceil(w / bw), by = Math.ceil(hh / bh);
+      const blockBytes = size / (bx * by);
+      this.device.queue.writeTexture({ texture, mipLevel: level }, new Uint8Array(buf, data + off, size), { bytesPerRow: bx * blockBytes, rowsPerImage: by }, [bx * bw, by * bh, 1]);
+    });
+    const levels = h.levels.length;
+    const sampler = this.device.createSampler({
+      addressModeU: o.wrapS ?? "repeat", addressModeV: o.wrapT ?? "repeat", addressModeW: "clamp-to-edge",
+      magFilter: "linear", minFilter: "linear", mipmapFilter: levels > 1 ? "linear" : "nearest", lodMinClamp: 0, lodMaxClamp: 32, maxAnisotropy: levels > 1 ? (o.anisotropy ?? 1) : 1,
+    });
+    return { texture, view: texture.createView(), sampler };
+  }
+
   /** Wait for the GPU to finish what was submitted (lets the driver reuse freed memory). */
   settle(): Promise<void> { return this.device.queue.onSubmittedWorkDone(); }
 

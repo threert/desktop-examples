@@ -221,6 +221,10 @@ fn install_sys(c: Ctx, sys: Value) {
         WANT_FRAME.with(|w| w.set(true));
         Ok(c.undefined())
     }));
+    def("gc", c.function(|c, _, _| {
+        c.gc();
+        Ok(c.undefined())
+    }));
     def("randomBytes", c.function(|c, _, a| {
         let v = a.first().copied().unwrap_or(c.undefined());
         if let Some(b) = v.bytes(c) {
@@ -517,6 +521,9 @@ struct App {
     buttons_down: u32,
     /// wake-ups that would have drawn nothing (no drawable acquired)
     skipped: u64,
+    /// when to collect the page's loading garbage (file buffers, decoded data): JavaScriptCore
+    /// collects as it allocates, and a resting page allocates nothing, so it would keep it all
+    gc_at: Option<Instant>,
 }
 
 impl App {
@@ -729,6 +736,7 @@ impl App {
                 self.ttff = Some(t);
                 w.window.set_visible(true);
                 say!("first frame after {t:.0} ms");
+                self.gc_at = Some(Instant::now() + Duration::from_secs(3));
             }
         }
     }
@@ -754,13 +762,19 @@ impl App {
             self.apply_requests();
         }
         webgpu::poll();
-        let wake = next_wake(self.next_frame, occluded);
-        if wake.is_finite() {
-            let ms = (wake - rt::page_now()).max(0.0);
-            el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_secs_f64(ms / 1000.0)));
-        } else {
-            el.set_control_flow(ControlFlow::Wait);
+        if self.gc_at.is_some_and(|t| Instant::now() >= t) {
+            self.gc_at = None;
+            c.gc();
+            if debug() {
+                say!("collected the page's loading garbage");
+            }
         }
+        let wake = next_wake(self.next_frame, occluded);
+        let mut until = wake.is_finite().then(|| Instant::now() + Duration::from_secs_f64((wake - rt::page_now()).max(0.0) / 1000.0));
+        if let Some(t) = self.gc_at {
+            until = Some(until.map_or(t, |u| u.min(t)));
+        }
+        el.set_control_flow(until.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn shutdown(&mut self, code: i32) {
@@ -1024,6 +1038,7 @@ pub fn run(spec: Spec) -> ! {
         modifiers: Default::default(),
         buttons_down: 0,
         skipped: 0,
+        gc_at: None,
     };
     if let Err(e) = el.run_app(&mut app) {
         say!("event loop: {e}");

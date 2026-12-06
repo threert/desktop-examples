@@ -26,7 +26,7 @@ const EXAMPLES = {
   },
   helmet: { name: "Helmet", display: "ThreeRT Helmet", bundleId: "dev.threert.helmet", plist: "" },
   // the same pet drawn by three.js: the pixel reference for lite, and a benchmark data point
-  "helmet-three": { name: "HelmetThree", display: "ThreeRT Helmet (three.js)", bundleId: "dev.threert.helmet-three", plist: "", assets: "examples/helmet/assets", skip: ["studio.pmrem"], entitlements: "examples/helmet/Helmet.entitlements" },
+  "helmet-three": { name: "HelmetThree", display: "ThreeRT Helmet (three.js)", bundleId: "dev.threert.helmet-three", plist: "", assets: "examples/helmet/assets", skip: ["studio.pmrem", "astc-4x4-1024"], entitlements: "examples/helmet/Helmet.entitlements" },
 };
 const picked = args.filter((a) => !a.startsWith("--"));
 for (const p of picked) if (!EXAMPLES[p]) { console.error(`unknown example ${p} (have: ${Object.keys(EXAMPLES).join(", ")})`); process.exit(1); }
@@ -83,7 +83,7 @@ for (const id of ids) {
   // shipped assets (prepared meshes, the helmet's glTF) go into the resources as they are
   const assets = ex.assets ? join(root, ex.assets) : join(here, "assets");
   if (existsSync(assets)) cpSync(assets, out, { recursive: true, filter: (src) => !(ex.skip ?? []).some((n) => src.endsWith("/" + n)) });
-  for (const n of ex.skip ?? []) rmSync(join(out, n), { force: true });
+  for (const n of ex.skip ?? []) rmSync(join(out, n), { force: true, recursive: true });
   const extra = existsSync(join(out, "plugins")) ? `, plugins: ${readdirSync(join(out, "plugins")).join(", ")}` : "";
   console.log(`[${id}] js: runtime.js ${kib(join(out, "runtime.js"))}, app.js ${kib(join(out, "app.js"))}${extra}`);
 
