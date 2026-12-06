@@ -52,11 +52,11 @@ memory is the summed physical footprint. Lower is better everywhere.
   −32 % with Hotline's agent at work (ranges overlap for the helmet: Electron's spread is wide).
 * **First frame** is about the same; both include decoding the helmet's five 2048² JPEGs or
   Hotline's agent probing, and vary by a second between launches.
-* **Memory** is a draw, as before: it is the GPU driver's on both hosts. The native helmet holds
-  ~90 MB more at rest. `malloc_history` puts the largest live allocations in the Metal driver's
-  command-buffer storage (`renderCommandEncoderWithDescriptor` → `IOGPUResourceCreate`), pooled
-  after three's startup passes (the PMREM's cube faces and mips, mipmaps for five 2048² textures):
-  the next thing to try is splitting that startup work into smaller command buffers.
+* **Memory** is a draw while animating; at rest the native helmet holds ~90 MB more. Its GPU
+  resources are the same as Electron's GPU process holds (156 MB "graphics" footprint; 75 MB with
+  the textures decoded at 1024² instead of 2048²). The extra is ~215 MB of large CPU-heap blocks
+  (`MALLOC_LARGE`) that do not depend on the textures: the same with the decoded bitmaps kept or
+  closed and at 1024². Where they come from is not traced yet (allocation tracing is next).
 * **At rest the helmet's native CPU is higher** (0.61 % vs 0.14 %) — not from drawing: a resting
   helmet requests no frames. In one profile taken while the cursor moved over the pet's window,
   the host acquired Metal drawables for empty frames (about 33 a second) on the click-through
