@@ -1,0 +1,26 @@
+{
+  "id": "hotline",
+  "name": "Hotline",
+  "title": "ThreeRT Hotline",
+  "kind": "pet",
+  "renderer": "webgpu",
+  "engine": "three",
+  "summary": "A coding agent lives in a pink payphone: lift the receiver to talk.",
+  "targets": {
+    "desktop": {
+      "platforms": ["macos"],
+      "window": "pet",
+      "bundleId": "dev.threert.hotline",
+      "entitlements": "Hotline.entitlements",
+      "plist": {
+        "NSMicrophoneUsageDescription": "Hotline listens while the handset is off the hook, so you can talk to your coding agent.",
+        "NSSpeechRecognitionUsageDescription": "Hotline turns what you say into a prompt for your coding agent (on-device where available)."
+      },
+      "helpers": {
+        "hotline-voice": "voice/main.swift"
+      }
+    },
+    "electron": {}
+  },
+  "formFactors": ["desktop"]
+}

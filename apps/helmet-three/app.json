@@ -1,0 +1,20 @@
+{
+  "id": "helmet-three",
+  "name": "HelmetThree",
+  "title": "ThreeRT Helmet (three.js)",
+  "kind": "pet",
+  "renderer": "webgpu",
+  "engine": "three",
+  "summary": "The same pet on three.js: lite's pixel reference.",
+  "assets": "../helmet/assets",
+  "skipAssets": ["studio.pmrem", "astc-4x4-1024"],
+  "targets": {
+    "desktop": {
+      "platforms": ["macos"],
+      "window": "pet",
+      "bundleId": "dev.threert.helmet-three"
+    },
+    "electron": {}
+  },
+  "formFactors": ["desktop"]
+}

@@ -2,7 +2,7 @@
 
    python3 tools/astc-pack.py <model.glb> <mips dir> <out dir> <block 4x4|8x8> [--astcenc PATH] [--quality -thorough] [--drop N]
 
-<mips dir> is what examples/helmet/tools/export-mips.js writes: the GPU-built mip chain of every
+<mips dir> is what apps/helmet/tools/export-mips.js writes: the GPU-built mip chain of every
 map (identical to three.js's), so the only difference to the reference is the compression. The
 GLB says what each image is for, which sets astcenc's mode and channel weights (unused channels
 cost nothing). astcenc: https://github.com/ARM-software/astc-encoder (Apache-2.0), built locally.

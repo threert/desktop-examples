@@ -1,9 +1,9 @@
-// Record an example's director scripts as videos, offline. Each clip is examples/<id>/tests/rec/<clip>.js
+// Record an app's director scripts as videos, offline. Each clip is apps/<id>/tests/rec/<clip>.js
 // (with tests/rec/lib.js prepended), run by the host's --record mode: a virtual 60 fps clock, every
 // frame piped to ffmpeg, so a clip is smooth whatever a frame costs and nothing shows on the screen.
 // The sounds the page asks for are logged with their times instead of played, then mixed back in
 // from the system's own sound files. --no-capture keeps the user's screen out of the video.
-//   node tools/record.mjs <example> [clip ...] [--size 1280x800@1.5] [--out out/recordings/<example>]
+//   node tools/record.mjs <app> [clip ...] [--size 1280x800@1.5] [--out out/recordings/<example>]
 // Needs `node build.mjs <example> --app --release` first, and ffmpeg. Hosts with --record: iconremix.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -14,10 +14,10 @@ const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
 const plain = args.filter((a, i) => !a.startsWith("--") && !args[i - 1]?.startsWith("--"));
 const [id, ...clips] = plain;
-if (!id) { console.error("usage: node tools/record.mjs <example> [clip ...]"); process.exit(1); }
-const here = join(root, "examples", id);
+if (!id) { console.error("usage: node tools/record.mjs <app> [clip ...]"); process.exit(1); }
+const here = join(root, "apps", id);
 const rec = join(here, "tests", "rec");
-if (!existsSync(join(rec, "lib.js"))) { console.error(`${id} has no recordings (examples/${id}/tests/rec/)`); process.exit(1); }
+if (!existsSync(join(rec, "lib.js"))) { console.error(`${id} has no recordings (apps/${id}/tests/rec/)`); process.exit(1); }
 const picked = clips.length ? clips : JSON.parse(readFileSync(join(rec, "clips.json"), "utf8"));
 const size = opt("--size", "1280x800@1.5");
 const out = join(root, opt("--out", join("out", "recordings", id)));

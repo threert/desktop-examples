@@ -82,7 +82,7 @@ function launch(target, scenario, dataDir) {
   const t0 = Date.now();
   const child = target === "native"
     ? spawn(join(root, `out/${spec.name}.app/Contents/MacOS/${id}`), common, { stdio: ["ignore", "pipe", "pipe"] })
-    : spawn(join(root, "electron/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"), [join(root, "examples", id, "electron"), ...common], { stdio: ["ignore", "pipe", "pipe"] });
+    : spawn(join(root, "baselines/electron/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"), [join(root, "apps", id, "targets", "electron"), ...common], { stdio: ["ignore", "pipe", "pipe"] });
   let firstFrame = null;
   const onLine = (d) => {
     const m = /first-frame-epoch (\d+)/.exec(String(d));
@@ -163,7 +163,7 @@ for (const scenario of scenarios) for (const target of targets) {
 const du = (p) => Number(execFileSync("du", ["-sk", p]).toString().split("\t")[0]) / 1024;
 const sizes = {
   native: du(join(root, `out/${spec.name}.app`)),
-  electron: du(join(root, "electron/node_modules/electron/dist/Electron.app")) + du(join(root, "out", id)) + du(join(root, "examples", id, "electron")),
+  electron: du(join(root, "baselines/electron/node_modules/electron/dist/Electron.app")) + du(join(root, "out", id)) + du(join(root, "apps", id, "targets", "electron")),
 };
 const report = {
   app: id, variant, date: new Date().toISOString(), reps, settle, duration, summary, sizes,

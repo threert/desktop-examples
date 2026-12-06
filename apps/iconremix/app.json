@@ -1,0 +1,17 @@
+{
+  "id": "iconremix",
+  "name": "IconRemix",
+  "title": "ThreeRT Icon Remix",
+  "kind": "screensaver",
+  "renderer": "webgpu",
+  "engine": "three",
+  "summary": "An interactive screensaver made of the apps on your Mac (ThreeRT.os).",
+  "targets": {
+    "desktop": {
+      "platforms": ["macos"],
+      "window": "saver",
+      "bundleId": "dev.threert.iconremix"
+    }
+  },
+  "formFactors": ["desktop"]
+}

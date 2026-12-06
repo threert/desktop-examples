@@ -18,8 +18,8 @@ mesh.setMatrix(worldMatrix);                          // per frame, only what mo
 r.render();
 ```
 
-`examples/helmet/app/main.ts` is a complete app (the DamagedHelmet pet);
-`examples/helmet-three` is the same app on three.js, the reference it is checked against.
+`apps/helmet/app/main.ts` is a complete app (the DamagedHelmet pet);
+`apps/helmet-three` is the same app on three.js, the reference it is checked against.
 
 ## What it supports
 
@@ -76,12 +76,12 @@ commands). lite reproduces it:
   pass; `less-equal` depth, back-face culling, the same samplers (8× anisotropy for maps).
 * **Data.** The DFG table is three's (`dfg.ts`); mip chains are built with three's mipmap shader
   the way three builds them; the environment is three's own PMREM, read back from the GPU
-  (`examples/helmet-three/tools/bake-env.js`); the normal matrix follows three's
+  (`apps/helmet-three/tools/bake-env.js`); the normal matrix follows three's
   `Matrix3.getNormalMatrix`; the app computes transforms with three's math classes.
 * **Order.** Opaque meshes front to back by projected z, then by creation order (three's painter
   sort).
 
-`examples/helmet/tests/parity.js` draws eight frozen poses (front, side, back, below, high, the
+`apps/helmet/tests/parity.js` draws eight frozen poses (front, side, back, below, high, the
 visor flash, the close button shown …) in both apps; `tools/compare-shots.py` compares them:
 **all eight byte-identical** (0 differing pixels).
 

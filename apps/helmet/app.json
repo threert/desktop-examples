@@ -1,0 +1,18 @@
+{
+  "id": "helmet",
+  "name": "Helmet",
+  "title": "ThreeRT Helmet",
+  "kind": "pet",
+  "renderer": "webgpu",
+  "engine": "lite",
+  "summary": "The glTF DamagedHelmet as a PBR desk toy, drawn by lite.",
+  "targets": {
+    "desktop": {
+      "platforms": ["macos"],
+      "window": "pet",
+      "bundleId": "dev.threert.helmet"
+    },
+    "electron": {}
+  },
+  "formFactors": ["desktop"]
+}

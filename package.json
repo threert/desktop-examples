@@ -1,12 +1,12 @@
 {
-  "name": "desktop-examples",
+  "name": "threert-examples",
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "typecheck": "tsc -p packages/lite && tsc -p examples/hotline && tsc -p examples/helmet && tsc -p examples/helmet-three && tsc -p examples/iconremix"
+    "typecheck": "tsc -p packages/lite && tsc -p apps/hotline && tsc -p apps/helmet && tsc -p apps/helmet-three && tsc -p apps/iconremix"
   },
   "devDependencies": {
     "@dimforge/rapier3d-compat": "0.12.0",

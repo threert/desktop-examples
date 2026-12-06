@@ -6,7 +6,7 @@ same frame governor) on two hosts:
 * **Native**: `out/<Name>.app`, one process. The system JavaScriptCore with its JIT (the app is
   signed with `com.apple.security.cs.allow-jit`), `threert-webgpu` (`navigator.gpu` over
   wgpu/Metal), the `threert-desktop` host (`../host`).
-* **Electron 44.10.2** (Chromium WebGPU/Dawn): `examples/<id>/electron/`, a transparent,
+* **Electron 44.10.2** (Chromium WebGPU/Dawn): `apps/<id>/targets/electron/`, a transparent,
   frameless, always-on-top `BrowserWindow`, the same host bridge over sync IPC,
   `setIgnoreMouseEvents(true, { forward: true })` for click-through.
 
@@ -17,9 +17,9 @@ no keyboard or mouse input while sampling). Helmets: 3 interleaved runs per scen
 variant 2); Hotline: 2. CPU is percent of one core summed over every process of the app
 (median, range in brackets); memory is the summed physical footprint. Lower is better.
 
-### Helmet, lite renderer (examples/helmet)
+### Helmet, lite renderer (apps/helmet)
 
-![Helmet, lite renderer (examples/helmet)](../docs/bench-helmet.png)
+![Helmet, lite renderer (apps/helmet)](../docs/bench-helmet.png)
 
 | | ThreeRT native | Electron 44 | native vs Electron |
 |---|---|---|---|
@@ -36,9 +36,9 @@ Re-run on ThreeRT #331 (2026-12-07 00:40, 2 interleaved runs per scenario,
 spinning 9.49 % (9.49–9.63) vs 17.18 % (17.18–18.44), **-45 %**; 593 vs 808 MB. Absolute CPU moves
 between sessions on this machine (both hosts were lower in this one), so compare within a run.
 
-### Helmet, three.js renderer (examples/helmet-three)
+### Helmet, three.js renderer (apps/helmet-three)
 
-![Helmet, three.js renderer (examples/helmet-three)](../docs/bench-helmet-three.png)
+![Helmet, three.js renderer (apps/helmet-three)](../docs/bench-helmet-three.png)
 
 | | ThreeRT native | Electron 44 | native vs Electron |
 |---|---|---|---|
@@ -127,7 +127,7 @@ Raw data: `results/*.json`.
 
 1. **JavaScriptCore JITs only with `allow-jit`.** Ad-hoc signed without it, JSC stays in its
    interpreter: three.js's per-frame submit took 2.75 ms instead of 0.62 ms. `build.mjs` signs
-   every app (and the bare binary) with its `<Name>.entitlements`.
+   every app (and the bare binary) with `hosts/desktop/App.entitlements`, or the app's own (Hotline adds the microphone).
 2. **three.js r187's `WebGPURenderer.render()` starts a `requestAnimationFrame` loop that never
    stops.** A page that renders on demand still wakes every vsync. Both apps stop it after each
    render (`renderer._animation.stop()`); its bookkeeping already ran inside `render()`.

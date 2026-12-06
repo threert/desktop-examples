@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["host", "examples/hotline", "examples/helmet", "examples/helmet-three", "examples/iconremix"]
+# hosts/<family>: the shells that run an app page on a platform family; apps/<id>/targets/desktop:
+# each app's desktop binary (usually one call into hosts/desktop)
+members = ["hosts/desktop", "apps/*/targets/desktop"]
 # ThreeRT's own crates are path dependencies inside the submodule, not members
 exclude = ["vendor"]
 
@@ -10,7 +12,7 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-threert-desktop = { path = "host" }
+threert-desktop = { path = "hosts/desktop" }
 
 [profile.release]
 opt-level = 3

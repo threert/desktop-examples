@@ -1,17 +1,38 @@
-# ThreeRT desktop examples
+# ThreeRT examples
 
-Desktop apps for macOS on ThreeRT's native runtime: a three.js `WebGPURenderer` page written in
-TypeScript, running on the system JavaScriptCore and wgpu/Metal in one small native process —
-no Chromium, no Node. They are the everyday things of a desktop, made in 3D: pets that live on it,
-and a screensaver made of the apps on your Mac. The pets also ship an Electron baseline that runs
-the identical `app.js`, and [`bench/`](bench/README.md) measures the two side by side.
+Apps built on [ThreeRT](https://github.com/meshy-dev/ThreeRT). Each one is a page written in TypeScript (three.js, or ThreeRT's
+own renderers) that runs in a small native host per platform: on the system JavaScriptCore and
+wgpu/Metal in one process, with no Chromium and no Node. Today the apps are macOS desktop apps,
+the everyday things of a desktop made in 3D: pets that live on it, and a screensaver made of the
+apps on your Mac. The repository is laid out for every platform ThreeRT runs on, desktops, phones,
+consoles and handhelds, and for both of its kinds of rendering: raster on WebGPU, and path tracing.
+
+| App | Kind | Renderer | Targets | |
+|---|---|---|---|---|
+| [Hotline](apps/hotline/README.md) | desk pet | webgpu · three.js | desktop (macOS) · Electron baseline | a coding agent lives in a pink payphone |
+| [Helmet](apps/helmet/README.md) | desk pet | webgpu · lite | desktop (macOS) · Electron baseline | the DamagedHelmet as a PBR desk toy |
+| [Helmet (three.js)](apps/helmet-three/README.md) | desk pet | webgpu · three.js | desktop (macOS) · Electron baseline | the same pet on three.js: lite's pixel reference |
+| [Icon Remix](apps/iconremix/README.md) | screensaver | webgpu · three.js | desktop (macOS) | an interactive screensaver made of the apps on your Mac |
 
 ### Desk pets
 
-| [Hotline](examples/hotline/README.md) | [Helmet](examples/helmet/README.md) |
+| [Hotline](apps/hotline/README.md) | [Helmet](apps/helmet/README.md) |
 |---|---|
 | ![Hotline: a pink payphone with a tiny office inside](docs/hotline.jpg) | ![Helmet: the DamagedHelmet over a display stand](docs/helmet.jpg) |
-| A coding agent (Claude Code, Codex, Cursor Agent, or your own plugin) lives in a pink payphone: lift the receiver to talk, the dial is speed dial, the filing cabinet holds its workspace, memory and sessions. | The classic glTF DamagedHelmet as a PBR desk toy: base colour, metal/roughness, normal, occlusion and emissive maps under image-based light. Turn it, spin it, it watches your cursor. Drawn by [lite](packages/lite/README.md), a small renderer that matches three.js pixel for pixel ([helmet-three](examples/helmet-three/README.md) is the same pet on three.js, the reference); `--scene astc` trades that for ASTC textures: 75 MB at rest, first frame in 60 ms. |
+| A coding agent (Claude Code, Codex, Cursor Agent, or your own plugin) lives in a pink payphone: lift the receiver to talk, the dial is speed dial, the filing cabinet holds its workspace, memory and sessions. | The classic glTF DamagedHelmet as a PBR desk toy: base colour, metal/roughness, normal, occlusion and emissive maps under image-based light. Turn it, spin it, it watches your cursor. Drawn by [lite](packages/lite/README.md), a small renderer that matches three.js pixel for pixel ([helmet-three](apps/helmet-three/README.md) is the same pet on three.js, the reference); `--scene astc` trades that for ASTC textures: 75 MB at rest, first frame in 60 ms. |
+
+### Screensaver
+
+[**Icon Remix**](apps/iconremix/README.md): an interactive screensaver made of the apps on
+your Mac. Every app's icon rises out of your desktop and drifts in zero gravity. Moving the mouse
+parts the icons instead of ending it. **K** stacks your Dock as a fairground can stack to knock
+down with chrome balls. **H** starts a platformer whose ground is your apps, a stretch per App
+Store category, where you play the macOS pointer and finish by jumping into the Trash. It is built
+on [`ThreeRT.os`](https://github.com/meshy-dev/ThreeRT/blob/main/docs/OS-ASSETS.md), the runtime's
+API for the host OS's own assets: the app list and icons, the Dock, the desktop picture, the
+accent colour, the window layout and the system sounds.
+
+![Icon Remix: the apps rise in a grid; the Dock as a can stack; the pointer jumping into the Trash](docs/iconremix.jpg)
 
 ## Native vs Electron
 
@@ -34,18 +55,79 @@ after **0.13 s** (Electron 0.33 s). The lite helmet draws the same pixels as the
 
 ![Helmet (lite): native vs Electron](docs/bench-helmet.png)
 
-### Screensaver
+## How the repository is laid out
 
-[**Icon Remix**](examples/iconremix/README.md): an interactive screensaver made of the apps on
-your Mac. Every app's icon rises out of your desktop and drifts in zero gravity. Moving the mouse
-parts the icons instead of ending it. **K** stacks your Dock as a fairground can stack to knock
-down with chrome balls. **H** starts a platformer whose ground is your apps, a stretch per App
-Store category, where you play the macOS pointer and finish by jumping into the Trash. It is built
-on [`ThreeRT.os`](https://github.com/meshy-dev/ThreeRT/blob/main/docs/OS-ASSETS.md), the runtime's
-API for the host OS's own assets: the app list and icons, the Dock, the desktop picture, the
-accent colour, the window layout and the system sounds.
+It grows along three independent axes: **apps**, the **platforms** they run on (each served by a
+host), and the **renderer** they draw with. An app is written once; a platform is added once, as a
+host; an app opts into a platform with a small target folder.
 
-![Icon Remix: the apps rise in a grid; the Dock as a can stack; the pointer jumping into the Trash](docs/iconremix.jpg)
+```
+apps/<id>/                 one app, every platform it runs on
+  app.json                 its manifest: kind, renderer, targets (below)
+  app/                     the page: TypeScript, the same for every target
+  assets/ tests/ tools/    what it ships, its headless tests (and tests/rec/ demo-video scripts), its tools
+  targets/<target>/        only what one platform needs beyond its host:
+    desktop/               the desktop binary (Cargo.toml, src/main.rs: usually one call into
+                           hosts/desktop), entitlements and native helpers when the app needs them
+    electron/              a baseline: the same app.js in Electron, for measurements
+hosts/<family>/            the native shells that run any app's page on a platform family
+  desktop/                 crate threert-desktop: macOS today (Windows, Linux and SteamOS next)
+packages/                  shared JavaScript: lite, a small WebGPU renderer
+baselines/electron/        the Electron runtime, only for the baselines
+bench/  tools/  docs/      measurements, build and recording tools, images
+vendor/ThreeRT/            the engine and runtime (submodule)
+build.mjs                  builds apps for a target from their manifests
+```
+
+### Platforms
+
+A target is a host family. The desktop one exists; the others are where their hosts and app targets
+will go, with the renderers ThreeRT has for them:
+
+| Target | Host | Platforms | Renderers | Form factors |
+|---|---|---|---|---|
+| `desktop` | `hosts/desktop` | macOS now; Windows, Linux, SteamOS | `webgpu`, `path` | desktop; handheld (Steam Deck) |
+| `ios` | `hosts/ios` | iPhone, iPad | `path` (hardware ray tracing), `webgpu` | phone, tablet |
+| `android` | `hosts/android` | phones, tablets, Android handhelds | `webgpu`, `path` where the GPU traces rays | phone, tablet, handheld |
+| `console` | `hosts/console` | PS3, PS Vita, 3DS | `rsx`, `gxm`, `pica` | tv, handheld |
+
+A handheld is a form factor, not a target: the Steam Deck runs the desktop host on SteamOS, an
+Android handheld runs the Android host, the Vita and the 3DS run the console host. An app says which
+form factors it suits; a host adapts input (gamepad, touch) and screen to them.
+
+### The manifest
+
+```json
+{
+  "id": "iconremix",
+  "name": "IconRemix",
+  "title": "ThreeRT Icon Remix",
+  "kind": "screensaver",
+  "renderer": "webgpu",
+  "engine": "three",
+  "targets": { "desktop": { "platforms": ["macos"], "window": "saver", "bundleId": "dev.threert.iconremix" } },
+  "formFactors": ["desktop"]
+}
+```
+
+| Field | |
+|---|---|
+| `kind` | `pet`, `screensaver`, `app` (an offline path-traced renderer, say), `game`, `tool` |
+| `renderer` | a ThreeRT renderer id, as in `ThreeRT.capabilities`: `webgpu` (raster on the native WebGPU runtime), `path` (path tracing), `rsx` / `gxm` / `pica` (consoles) |
+| `engine` | what the page draws with: `three`, `lite`, ThreeRT's scene DSL |
+| `targets.<target>` | per platform: `platforms`, the host's window kind (`pet`, `saver`, `window`, `fullscreen`), `bundleId`, and when needed `entitlements`, `plist` keys, native `helpers` (paths inside `targets/<target>/`) |
+| `formFactors` | `desktop`, `phone`, `tablet`, `handheld`, `tv` |
+| `assets`, `skipAssets` | another folder's assets, and what to leave out of them (helmet-three uses the helmet's) |
+
+### Adding an app
+
+1. `apps/<id>/app.json` and `apps/<id>/app/main.ts` (the page).
+2. For the desktop: `apps/<id>/targets/desktop/` with a `Cargo.toml` (package `<id>`) and a
+   `src/main.rs` that calls `threert_desktop::run(Spec { … })`; the workspace picks it up.
+3. `node build.mjs <id> --app --release`; headless tests in `apps/<id>/tests/`.
+
+Adding a platform is the other direction: its host in `hosts/<family>/`, its step in `build.mjs`
+(`--target <family>`), and a `targets/<family>/` folder in each app that runs there.
 
 ## Build and run
 
@@ -53,33 +135,32 @@ Needs macOS 13+ on Apple silicon, Rust 1.85+ (edition 2024), Node 20+, and the X
 tools (`swiftc` builds Hotline's voice helper).
 
 ```sh
-git clone --recursive https://github.com/threert/desktop-examples   # or, in a clone: git submodule update --init
-cd desktop-examples
+git clone --recursive https://github.com/threert/examples   # or, in a clone: git submodule update --init
+cd examples
 npm install
 node build.mjs --app --release               # → out/Hotline.app, out/Helmet.app, out/HelmetThree.app, out/IconRemix.app
 open out/Helmet.app
 ```
 
-`node build.mjs helmet --app --release` builds one example. The Electron baselines and the
-benchmark need Electron: `cd electron && npm install`. `node tools/record.mjs iconremix` renders
+`node build.mjs helmet --app --release` builds one app. The Electron baselines and the
+benchmark need Electron: `cd baselines/electron && npm install`. `node tools/record.mjs iconremix` renders
 Icon Remix's demo videos offline (needs ffmpeg).
 
-## How it is put together
+## The pieces
 
 | Path | What |
 |---|---|
-| `vendor/ThreeRT` | submodule: [meshy-dev/ThreeRT](https://github.com/meshy-dev/ThreeRT) pinned at `4d69de9` — `threert-jsc` (the system JavaScriptCore), `threert-rt` (event loop, timers), `threert-canvas2d`, `threert-webgpu` (`navigator.gpu` over wgpu), `threert-os` (`ThreeRT.os`: the OS's own assets), and the web-platform runtime in JS |
-| `host/` | crate `threert-desktop`: the pet host every example shares. A transparent, borderless, always-on-top window on every Space; per-pixel click-through (the page answers `__desktop_hit(x, y)`; transparent pixels pass clicks to the desktop); a demand-driven frame governor (no frame unless the page asks, none while occluded); input → page; a headless mode for tests and shots. Feature `agent`: coding-agent plugins in their own JavaScriptCore realms, the voice helper, workspace file access |
-| `examples/<name>/` | `src/main.rs` (names the app: `threert_desktop::run(Spec { … })`), `app/` (the TypeScript page), `assets/`, `tests/`, `electron/` (the baseline). `helmet` and `helmet-three` are the same pet on lite and on three.js |
+| `vendor/ThreeRT` | submodule: [meshy-dev/ThreeRT](https://github.com/meshy-dev/ThreeRT) pinned at `d12248d` — `threert-jsc` (the system JavaScriptCore), `threert-rt` (event loop, timers), `threert-canvas2d`, `threert-webgpu` (`navigator.gpu` over wgpu), `threert-os` (`ThreeRT.os`: the OS's own assets), and the web-platform runtime in JS |
+| `hosts/desktop/` | crate `threert-desktop`: the desktop host the pets share. A transparent, borderless, always-on-top window on every Space; per-pixel click-through (the page answers `__desktop_hit(x, y)`; transparent pixels pass clicks to the desktop); a demand-driven frame governor (no frame unless the page asks, none while occluded); input → page; a headless mode for tests and shots. Feature `agent`: coding-agent plugins in their own JavaScriptCore realms, the voice helper, workspace file access. `App.entitlements`: `allow-jit`, without which JavaScriptCore runs interpreter-only |
+| `apps/iconremix/targets/desktop/` | the screensaver's own host for now (a full-screen window at the screen-saver level, `--idle`, and `--record`: offline video on a virtual clock); it becomes the `saver` window kind of `hosts/desktop` |
 | `packages/lite/` | lite, a small WebGPU renderer for desktop pets: three's `MeshStandardMaterial` look, pixel for pixel, with render bundles and nothing per frame that did not change |
-| `build.mjs` | bundles the runtime and each app with esbuild into `out/<id>/`, builds the binary, assembles and ad-hoc signs `out/<Name>.app` (with `allow-jit`, or JavaScriptCore runs interpreter-only) |
-| `bench/` | the comparison harness and its results |
-| `examples/iconremix/` | the screensaver, with its own host for now (`src/main.rs`: a full-screen window at the screen-saver level, `--idle`, and `--record`: offline video on a virtual clock); it will become a window kind of `host/` |
+| `build.mjs` | bundles the runtime and each app with esbuild into `out/<id>/`, builds the binary, assembles and ad-hoc signs `out/<Name>.app` |
+| `bench/` | the native-vs-Electron harness and its results |
 | `tools/compare-shots.py` | pixel comparison of two sets of shots (lite vs three.js) |
-| `tools/record.mjs` | demo videos from an example's director scripts (`examples/<id>/tests/rec/`), rendered offline with the system's sounds mixed back in |
-| `electron/` | Electron 44.10.2, only for the baselines |
+| `tools/record.mjs` | demo videos from an app's director scripts (`apps/<id>/tests/rec/`), rendered offline with the system's sounds mixed back in |
+| `baselines/electron/` | Electron 44.10.2, only for the baselines |
 
-### Writing a pet
+### Writing a desktop pet
 
 The page is an ordinary three.js app with a small contract:
 
@@ -92,14 +173,14 @@ The page is an ordinary three.js app with a small contract:
 * use `__native.desktop` for the rest: `info`, `readConfig`/`writeConfig`, `readBinary` (files
   shipped in the app's resources), `setHitTest`, `dragWindow`, `setFps`, `setCursor`, `quit`.
 
-[`examples/helmet-three/app/main.ts`](examples/helmet-three/app/main.ts) is a complete one on three.js,
-[`examples/helmet/app/main.ts`](examples/helmet/app/main.ts) the same on lite.
+[`apps/helmet-three/app/main.ts`](apps/helmet-three/app/main.ts) is a complete one on three.js,
+[`apps/helmet/app/main.ts`](apps/helmet/app/main.ts) the same on lite.
 
 ## Licenses
 
 Code: MIT ([LICENSE](LICENSE)). Assets keep their own terms: the DamagedHelmet model is CC BY 4.0
 (ctxwing) based on a **CC BY-NC 4.0** original (theblueturtle_) — non-commercial; see
-[its note](examples/helmet/assets/DamagedHelmet.LICENSE.md). The payphone mesh and texture were
-generated with Meshy for this project (`examples/hotline/tools/`). Icon Remix bundles
+[its note](apps/helmet/assets/DamagedHelmet.LICENSE.md). The payphone mesh and texture were
+generated with Meshy for this project (`apps/hotline/tools/`). Icon Remix bundles
 [Rapier](https://rapier.rs) (Apache-2.0) for its physics; it ships no icons or sounds of its own:
 it reads them from the Mac it runs on, and the app icons in its screenshots belong to their owners.
