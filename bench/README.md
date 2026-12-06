@@ -12,58 +12,85 @@ same frame governor) on two hosts:
 
 ## Results
 
-Apple M3 Max, macOS 26.6.2, 2026-12-06. Helmet: 3 interleaved runs per scenario; Hotline: 2.
-CPU is percent of one core summed over every process of the app (median, range in brackets);
-memory is the summed physical footprint. Lower is better everywhere.
+Apple M3 Max, macOS 26.6.2, 2026-12-06 23:06–23:39, every run valid (screen awake and unlocked,
+no keyboard or mouse input while sampling). Helmets: 3 interleaved runs per scenario (the ASTC
+variant 2); Hotline: 2. CPU is percent of one core summed over every process of the app
+(median, range in brackets); memory is the summed physical footprint. Lower is better.
 
-### Helmet
+### Helmet, lite renderer (examples/helmet)
 
-![Helmet results](../docs/bench-helmet.png)
+![Helmet, lite renderer (examples/helmet)](../docs/bench-helmet.png)
+
+| | ThreeRT native | Electron 44 | native vs Electron |
+|---|---|---|---|
+| on disk | **16.8 MiB** | 302.3 MiB | -94 % |
+| processes | **1** | 4 | |
+| first frame (median of all launches) | 0.29 s | 0.37 s | -21 % |
+| CPU, at rest | 0.00 % (0.00–0.02) | 0.10 % (0.10–0.12) | -97 % |
+| CPU, spinning, 60 fps | 13.29 % (12.50–13.49) | 21.73 % (21.60–22.24) | -39 % |
+| memory, at rest | 179 MB | 393 MB | -55 % |
+| memory, spinning, 60 fps | 593 MB | 806 MB | -26 % |
+
+### Helmet, three.js renderer (examples/helmet-three)
+
+![Helmet, three.js renderer (examples/helmet-three)](../docs/bench-helmet-three.png)
 
 | | ThreeRT native | Electron 44 | native vs Electron |
 |---|---|---|---|
 | on disk | **7.8 MiB** | 293.3 MiB | -97 % |
 | processes | **1** | 4 | |
-| first frame (median of all launches) | 0.72 s (0.65–1.28) | 0.83 s (0.71–2.09) | -13 % |
-| CPU, at rest | 0.61 % (0.36–1.17) | 0.14 % (0.09–0.20) | +319 % |
-| CPU, spinning, 60 fps | 9.58 % (7.51–11.44) | 11.82 % (8.74–18.63) | -19 % |
-| memory, at rest | 486 MB | 398 MB | +22 % |
-| memory, spinning, 60 fps | 771 MB | 821 MB | -6 % |
+| first frame (median of all launches) | 0.39 s | 0.41 s | -4 % |
+| CPU, at rest | 0.00 % (0.00–0.00) | 0.13 % (0.10–0.19) | -100 % |
+| CPU, spinning, 60 fps | 16.84 % (16.76–17.07) | 25.74 % (24.96–25.96) | -35 % |
+| memory, at rest | 246 MB | 403 MB | -39 % |
+| memory, spinning, 60 fps | 663 MB | 824 MB | -19 % |
+
+### Helmet, lite with ASTC textures (`--scene astc`)
+
+![Helmet, lite with ASTC textures (`--scene astc`)](../docs/bench-helmet-astc.png)
+
+| | ThreeRT native | Electron 44 | native vs Electron |
+|---|---|---|---|
+| on disk | **16.8 MiB** | 302.3 MiB | -94 % |
+| processes | **1** | 4 | |
+| first frame (median of all launches) | 0.13 s | 0.33 s | -61 % |
+| CPU, at rest | 0.00 % (0.00–0.00) | 0.06 % (0.06–0.08) | -100 % |
+| CPU, spinning, 60 fps | 10.71 % (10.71–12.86) | 13.16 % (13.16–18.69) | -19 % |
+| memory, at rest | 75 MB | 177 MB | -58 % |
+| memory, spinning, 60 fps | 509 MB | 613 MB | -17 % |
 
 ### Hotline
 
-![Hotline results](../docs/bench-hotline.png)
+![Hotline](../docs/bench-hotline.png)
 
 | | ThreeRT native | Electron 44 | native vs Electron |
 |---|---|---|---|
 | on disk | **6.0 MiB** | 291.4 MiB | -98 % |
 | processes | **1** | 4 | |
-| first frame (median of all launches) | 2.34 s (2.20–4.29) | 3.19 s (1.85–5.52) | -26 % |
-| CPU, at rest (idle gestures) | 1.08 % (1.08–1.32) | 1.44 % (1.44–1.93) | -25 % |
-| CPU, agent working, 30 fps | 9.41 % (9.41–9.93) | 13.84 % (13.84–15.13) | -32 % |
-| memory, at rest (idle gestures) | 438 MB | 451 MB | -3 % |
-| memory, agent working, 30 fps | 829 MB | 883 MB | -6 % |
+| first frame (median of all launches) | 0.71 s | 0.99 s | -29 % |
+| CPU, at rest (idle gestures) | 0.81 % (0.81–1.06) | 1.32 % (1.32–1.51) | -39 % |
+| CPU, agent working, 30 fps | 18.62 % (18.62–19.27) | 22.83 % (22.83–25.62) | -18 % |
+| memory, at rest (idle gestures) | 399 MB | 474 MB | -16 % |
+| memory, agent working, 30 fps | 793 MB | 891 MB | -11 % |
 
 **Reading it.**
 
-* **Size and processes** are the runtime's clearest win: ~8 MiB and one process against ~290 MiB
-  and four.
-* **While the pet animates** the native host uses less CPU: −19 % spinning the helmet at 60 fps,
-  −32 % with Hotline's agent at work (ranges overlap for the helmet: Electron's spread is wide).
-* **First frame** is about the same; both include decoding the helmet's five 2048² JPEGs or
-  Hotline's agent probing, and vary by a second between launches.
-* **Memory** is a draw while animating; at rest the native helmet holds ~90 MB more. Its GPU
-  resources are the same as Electron's GPU process holds (156 MB "graphics" footprint; 75 MB with
-  the textures decoded at 1024² instead of 2048²). The extra is ~215 MB of large CPU-heap blocks
-  (`MALLOC_LARGE`) that do not depend on the textures: the same with the decoded bitmaps kept or
-  closed and at 1024². Where they come from is not traced yet (allocation tracing is next).
-* **At rest the helmet's native CPU is higher** (0.61 % vs 0.14 %) — not from drawing: a resting
-  helmet requests no frames. In one profile taken while the cursor moved over the pet's window,
-  the host acquired Metal drawables for empty frames (about 33 a second) on the click-through
-  path (finding 4 below). The host should acquire a drawable only when the page draws, and watch
-  the cursor without a global monitor; both are open host work. Hotline at rest, which does draw
-  its idle gestures, is lower natively (1.08 % vs 1.44 %).
+* **At rest a pet costs nothing natively**: 0.00–0.02 % CPU for both helmets (no frames, no
+  timers; the host now skips wake-ups that would draw nothing), against 0.06–0.19 % for
+  Electron's four processes. The resting footprint is **55 % smaller** with lite (179 MB vs
+  393 MB), 39 % with three.js, 58 % with ASTC textures (75 MB vs 177 MB).
+* **While it animates, the native host needs a third less CPU** for the same app.js: −39 % with
+  lite (13.3 % vs 21.7 %), −35 % with three.js (16.8 % vs 25.7 %), −18 % for Hotline at work.
+* **lite vs three.js, same host:** −21 % CPU spinning (13.3 % vs 16.8 %), −27 % memory at rest
+  (179 MB vs 246 MB), a 132 KB app instead of 822 KB — and the same pixels.
+* **ASTC** brings the first frame to 0.13 s (Electron 0.33 s) and the helmet to 75 MB at rest.
+* **Size and processes:** 6–17 MiB and one process against ~300 MiB and four.
+* While spinning, both hosts' footprints grow by ~400 MB (drawables, command-buffer and
+  staging pools in the Metal driver) and fall back at rest; this is the driver's, on both.
+* Absolute CPU varies between sessions (this run's spin numbers are higher on both hosts than
+  the 19:34 run's); compare within a run, where targets alternate.
 
+Earlier runs, before this round's fixes, are in `results/before-fixes/`.
 
 ## How it is measured
 

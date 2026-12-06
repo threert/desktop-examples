@@ -44,13 +44,15 @@ r.render();
 * **A small bundle**: the helmet app is 132 KB of JS (three.js version: 822 KB) — less to parse,
   less heap.
 
-Measured on the helmet (Apple M3 Max, 720×720 px, 60 fps spin; see `../../bench/README.md` for the
-windowed numbers against Electron):
+Measured on the helmet (Apple M3 Max, 720×720 px; `../../bench/README.md` has every number,
+both renderers against Electron too):
 
 | | three.js r187 | lite |
 |---|---|---|
 | JS + bridge time of a frame (median) | 1.0–1.3 ms | 0.36–0.53 ms |
+| CPU, windowed, spinning at 60 fps | 16.8 % | 13.3 % |
 | CPU, headless host, spinning | 10.9–11.0 % | 6.5–7.4 % |
+| memory at rest (windowed) | 246 MB | 179 MB (75 MB with ASTC) |
 | app.js | 822 KB | 132 KB |
 
 lite's frame is now at this runtime's floor: a page that does nothing but one uniform write and

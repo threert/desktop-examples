@@ -12,24 +12,24 @@ no Chromium, no Node. Each example also ships an Electron baseline that runs the
 
 ## Native vs Electron
 
-The same `app.js` on both hosts (Apple M3 Max; details, method and caveats in [bench/README.md](bench/README.md)):
+The same `app.js` on both hosts (Apple M3 Max, medians of interleaved runs; method, every number
+and the caveats in [bench/README.md](bench/README.md)):
 
-| | Helmet native | Helmet in Electron | Hotline native | Hotline in Electron |
-|---|---|---|---|---|
-| on disk | **7.8 MiB** | 293 MiB | **6.0 MiB** | 291 MiB |
-| processes | **1** | 4 | **1** | 4 |
-| CPU while animating | **9.6 %** (spin, 60 fps) | 11.8 % | **9.4 %** (agent working) | 13.8 % |
-| CPU at rest | 0.61 % | **0.14 %** | **1.08 %** | 1.44 % |
-| memory while animating | **771 MB** | 821 MB | **829 MB** | 883 MB |
-| memory at rest | 486 MB | **398 MB** | **438 MB** | 451 MB |
-| first frame | 0.72 s | 0.83 s | 2.34 s | 3.19 s |
+| | Helmet (lite) native | in Electron | Helmet (three.js) native | in Electron | Hotline native | in Electron |
+|---|---|---|---|---|---|---|
+| on disk | **16.8 MiB** | 302 MiB | **7.8 MiB** | 293 MiB | **6.0 MiB** | 291 MiB |
+| processes | **1** | 4 | **1** | 4 | **1** | 4 |
+| CPU at rest | **0.00 %** | 0.10 % | **0.00 %** | 0.13 % | **0.81 %** | 1.32 % |
+| CPU while animating | **13.3 %** | 21.7 % | **16.8 %** | 25.7 % | **18.6 %** | 22.8 % |
+| memory at rest | **179 MB** | 393 MB | **246 MB** | 403 MB | **399 MB** | 474 MB |
+| memory while animating | **593 MB** | 806 MB | **663 MB** | 824 MB | **793 MB** | 891 MB |
+| first frame | **0.29 s** | 0.37 s | **0.39 s** | 0.41 s | **0.71 s** | 0.99 s |
 
-![Helmet: native vs Electron](docs/bench-helmet.png)
+Animating = the helmet spinning at 60 fps, Hotline's agent at work (30 fps). With ASTC textures
+(`--scene astc`) the lite helmet rests at **75 MB** (Electron 177 MB) and shows its first frame
+after **0.13 s** (Electron 0.33 s). The lite helmet draws the same pixels as the three.js one.
 
-CPU is percent of one core over all of an app's processes; memory is their summed physical
-footprint (mostly the GPU driver's on both hosts). The resting helmet's higher native CPU and
-memory are explained, with what to fix next, in [bench/README.md](bench/README.md#results).
-
+![Helmet (lite): native vs Electron](docs/bench-helmet.png)
 
 ## Build and run
 

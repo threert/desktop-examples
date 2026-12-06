@@ -1,0 +1,341 @@
+{
+  "app": "helmet",
+  "variant": null,
+  "date": "2026-12-06T15:16:21.804Z",
+  "reps": 3,
+  "settle": 10,
+  "duration": 30,
+  "summary": [
+    {
+      "scenario": "idle",
+      "target": "native",
+      "n": 3,
+      "cpu": 0.003448275862068966,
+      "cpuRange": [
+        0,
+        0.020689655172413793
+      ],
+      "mem": 178.6206896551724,
+      "memRange": [
+        178.10344827586206,
+        179.93103448275863
+      ],
+      "power": 0.003448275862068966,
+      "idlew": 0,
+      "ttffMs": 463,
+      "processes": 1
+    },
+    {
+      "scenario": "idle",
+      "target": "electron",
+      "n": 3,
+      "cpu": 0.1,
+      "cpuRange": [
+        0.09655172413793105,
+        0.1206896551724138
+      ],
+      "mem": 392.73804552801727,
+      "memRange": [
+        391.70679552801727,
+        424.2676791487069
+      ],
+      "power": 0.1,
+      "idlew": 0,
+      "ttffMs": 413,
+      "processes": 4
+    },
+    {
+      "scenario": "spin",
+      "target": "native",
+      "n": 3,
+      "cpu": 13.286206896551722,
+      "cpuRange": [
+        12.503448275862068,
+        13.493103448275862
+      ],
+      "mem": 592.8965517241379,
+      "memRange": [
+        592.6551724137931,
+        594.3448275862069
+      ],
+      "power": 13.286206896551722,
+      "idlew": 0,
+      "ttffMs": 288,
+      "processes": 1
+    },
+    {
+      "scenario": "spin",
+      "target": "electron",
+      "n": 3,
+      "cpu": 21.727586206896554,
+      "cpuRange": [
+        21.603448275862064,
+        22.2448275862069
+      ],
+      "mem": 806.0575498383621,
+      "memRange": [
+        804.6469894935345,
+        806.1987136314655
+      ],
+      "power": 21.727586206896554,
+      "idlew": 0,
+      "ttffMs": 362,
+      "processes": 4
+    }
+  ],
+  "sizes": {
+    "native": 16.81640625,
+    "electron": 302.29296875
+  },
+  "machine": "Apple M3 Max",
+  "os": "26.6.2",
+  "electron": "44.10.2",
+  "results": [
+    {
+      "target": "native",
+      "scenario": "idle",
+      "rep": 0,
+      "valid": true,
+      "userInput": false,
+      "processes": 1,
+      "names": [
+        "helmet"
+      ],
+      "ttffMs": 612,
+      "n": 29,
+      "cpu": 0.003448275862068966,
+      "cpuMax": 0.1,
+      "mem": 178.6206896551724,
+      "memMax": 186,
+      "power": 0.003448275862068966,
+      "idlew": 0
+    },
+    {
+      "target": "electron",
+      "scenario": "idle",
+      "rep": 0,
+      "valid": true,
+      "userInput": false,
+      "processes": 4,
+      "names": [
+        "Electron",
+        "Electron Helper",
+        "Electron Helper",
+        "Electron Helper (Renderer)"
+      ],
+      "ttffMs": 876,
+      "n": 29,
+      "cpu": 0.1,
+      "cpuMax": 2,
+      "mem": 424.2676791487069,
+      "memMax": 432.9228515625,
+      "power": 0.1,
+      "idlew": 0
+    },
+    {
+      "target": "electron",
+      "scenario": "idle",
+      "rep": 1,
+      "valid": true,
+      "userInput": false,
+      "processes": 4,
+      "names": [
+        "Electron",
+        "Electron Helper",
+        "Electron Helper",
+        "Electron Helper (Renderer)"
+      ],
+      "ttffMs": 413,
+      "n": 29,
+      "cpu": 0.1206896551724138,
+      "cpuMax": 3.4,
+      "mem": 391.70679552801727,
+      "memMax": 395.8447265625,
+      "power": 0.1206896551724138,
+      "idlew": 0
+    },
+    {
+      "target": "native",
+      "scenario": "idle",
+      "rep": 1,
+      "valid": true,
+      "userInput": false,
+      "processes": 1,
+      "names": [
+        "helmet"
+      ],
+      "ttffMs": 463,
+      "n": 29,
+      "cpu": 0.020689655172413793,
+      "cpuMax": 0.6,
+      "mem": 179.93103448275863,
+      "memMax": 187,
+      "power": 0.020689655172413793,
+      "idlew": 0
+    },
+    {
+      "target": "native",
+      "scenario": "idle",
+      "rep": 2,
+      "valid": true,
+      "userInput": false,
+      "processes": 1,
+      "names": [
+        "helmet"
+      ],
+      "ttffMs": 288,
+      "n": 29,
+      "cpu": 0,
+      "cpuMax": 0,
+      "mem": 178.10344827586206,
+      "memMax": 179,
+      "power": 0,
+      "idlew": 0
+    },
+    {
+      "target": "electron",
+      "scenario": "idle",
+      "rep": 2,
+      "valid": true,
+      "userInput": false,
+      "processes": 4,
+      "names": [
+        "Electron",
+        "Electron Helper",
+        "Electron Helper",
+        "Electron Helper (Renderer)"
+      ],
+      "ttffMs": 382,
+      "n": 29,
+      "cpu": 0.09655172413793105,
+      "cpuMax": 2.3000000000000003,
+      "mem": 392.73804552801727,
+      "memMax": 396.8759765625,
+      "power": 0.09655172413793105,
+      "idlew": 0
+    },
+    {
+      "target": "native",
+      "scenario": "spin",
+      "rep": 0,
+      "valid": true,
+      "userInput": false,
+      "processes": 1,
+      "names": [
+        "helmet"
+      ],
+      "ttffMs": 288,
+      "n": 29,
+      "cpu": 13.493103448275862,
+      "cpuMax": 16.4,
+      "mem": 592.8965517241379,
+      "memMax": 593,
+      "power": 13.493103448275862,
+      "idlew": 0
+    },
+    {
+      "target": "electron",
+      "scenario": "spin",
+      "rep": 0,
+      "valid": true,
+      "userInput": false,
+      "processes": 4,
+      "names": [
+        "Electron",
+        "Electron Helper",
+        "Electron Helper",
+        "Electron Helper (Renderer)"
+      ],
+      "ttffMs": 355,
+      "n": 29,
+      "cpu": 21.603448275862064,
+      "cpuMax": 25.900000000000002,
+      "mem": 804.6469894935345,
+      "memMax": 810.9228515625,
+      "power": 21.603448275862064,
+      "idlew": 0
+    },
+    {
+      "target": "electron",
+      "scenario": "spin",
+      "rep": 1,
+      "valid": true,
+      "userInput": false,
+      "processes": 4,
+      "names": [
+        "Electron",
+        "Electron Helper",
+        "Electron Helper",
+        "Electron Helper (Renderer)"
+      ],
+      "ttffMs": 362,
+      "n": 29,
+      "cpu": 22.2448275862069,
+      "cpuMax": 25.700000000000003,
+      "mem": 806.1987136314655,
+      "memMax": 812.9228515625,
+      "power": 22.2448275862069,
+      "idlew": 0
+    },
+    {
+      "target": "native",
+      "scenario": "spin",
+      "rep": 1,
+      "valid": true,
+      "userInput": false,
+      "processes": 1,
+      "names": [
+        "helmet"
+      ],
+      "ttffMs": 300,
+      "n": 29,
+      "cpu": 12.503448275862068,
+      "cpuMax": 14.3,
+      "mem": 592.6551724137931,
+      "memMax": 593,
+      "power": 12.503448275862068,
+      "idlew": 0
+    },
+    {
+      "target": "native",
+      "scenario": "spin",
+      "rep": 2,
+      "valid": true,
+      "userInput": false,
+      "processes": 1,
+      "names": [
+        "helmet"
+      ],
+      "ttffMs": 284,
+      "n": 29,
+      "cpu": 13.286206896551722,
+      "cpuMax": 17,
+      "mem": 594.3448275862069,
+      "memMax": 595,
+      "power": 13.286206896551722,
+      "idlew": 0
+    },
+    {
+      "target": "electron",
+      "scenario": "spin",
+      "rep": 2,
+      "valid": true,
+      "userInput": false,
+      "processes": 4,
+      "names": [
+        "Electron",
+        "Electron Helper",
+        "Electron Helper",
+        "Electron Helper (Renderer)"
+      ],
+      "ttffMs": 365,
+      "n": 29,
+      "cpu": 21.727586206896554,
+      "cpuMax": 26.1,
+      "mem": 806.0575498383621,
+      "memMax": 812.9541015625,
+      "power": 21.727586206896554,
+      "idlew": 0
+    }
+  ]
+}
