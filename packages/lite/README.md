@@ -57,7 +57,9 @@ both renderers against Electron too):
 
 lite's frame is now at this runtime's floor: a page that does nothing but one uniform write and
 one MSAA pass of five draws per frame costs 5.7–7.0 % in the same host. What remains is the
-runtime's per-frame path (JS-side command encoding, the Rust bridge, wgpu, the Metal driver).
+runtime's per-frame path (JS-side command encoding, the Rust bridge, wgpu, the Metal driver);
+ThreeRT #331 took about a tenth off it (uniform writes through a reused staging belt instead of a
+new Metal buffer and command buffer every frame).
 
 ## How it stays pixel-identical to three.js
 
@@ -117,7 +119,8 @@ JavaScriptCore next collects).
 
 ## Notes
 
-* A destroyed GPU texture keeps its memory in this runtime (wgpu/Metal): build at the final size.
+* Destroyed and dropped textures give their memory back once the GPU is done with them (ThreeRT
+  #331); building at the final size still saves the decode and the upload.
 * Drop file buffers once they are on the GPU: a pet's long-lived closures share the loading
   scope, and whatever it still references stays for the pet's lifetime.
 * lite stays a library over plain WebGPU: the same app runs in the ThreeRT desktop host and in

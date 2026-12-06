@@ -31,6 +31,11 @@ variant 2); Hotline: 2. CPU is percent of one core summed over every process of 
 | memory, at rest | 179 MB | 393 MB | -55 % |
 | memory, spinning, 60 fps | 593 MB | 806 MB | -26 % |
 
+Re-run on ThreeRT #331 (2026-12-07 00:40, 2 interleaved runs per scenario,
+`results/helmet-2026-12-06-16-45-27.json`): at rest 0.00 % / 178 MB vs Electron 0.13 % / 392 MB;
+spinning 9.49 % (9.49–9.63) vs 17.18 % (17.18–18.44), **-45 %**; 593 vs 808 MB. Absolute CPU moves
+between sessions on this machine (both hosts were lower in this one), so compare within a run.
+
 ### Helmet, three.js renderer (examples/helmet-three)
 
 ![Helmet, three.js renderer (examples/helmet-three)](../docs/bench-helmet-three.png)
@@ -155,15 +160,25 @@ Raw data: `results/*.json`.
 7. **Wake-ups that draw nothing should not cost a drawable.** The host used to acquire a
    `CAMetalLayer` drawable whenever anything asked for a frame — a redraw request, an occlusion
    change, a frame the page then cancelled — and a resting pet was seen doing that ~33 times a
-   second while the cursor moved over its window. A prelude now counts the page's pending
-   animation-frame callbacks; with none, the host skips the frame (`DESKTOP_DEBUG=1` logs it).
-8. **A destroyed GPU texture keeps its memory in this runtime.** Building a 2048² texture and
-   keeping only its lower mips (then destroying it) left the footprint unchanged; decoding at the
-   final size is the way (`--scene tex1024`). To fix in the runtime (wgpu/Metal), not the app.
+   second while the cursor moved over its window. The runtime now counts the page's pending
+   animation-frame callbacks (`rt::frame_pending`, ThreeRT #331); with none, the host skips the
+   frame (`DESKTOP_DEBUG=1` logs it).
+8. **A destroyed GPU texture kept its memory.** Building a 2048² texture and keeping only its
+   lower mips (then destroying it) left the footprint unchanged: Metal kept the released
+   texture's pages in the process's pool. Fixed in the runtime (ThreeRT #331): once the GPU is
+   done with a destroyed or dropped texture, its pages are marked purgeable — five 2048² textures,
+   123 MB → 16 MB after `destroy()`. Decoding at the final size still saves the decode and the
+   upload (`--scene tex1024`).
 9. **The runtime has a per-frame floor.** A page doing nothing but one uniform write and one MSAA
    pass of five draws costs 5.7–7.0 % of a core at 60 fps in the headless host; the lite helmet
    costs 6.5–7.4 %, three.js 10.9–11.0 %. Below lite, the time is the runtime's (JS-side command
-   encoding, the bridge, wgpu, the Metal driver): that is where the next gains are.
+   encoding, the bridge, wgpu, the Metal driver). One gain there is in (ThreeRT #331):
+   `writeBuffer` data went through `queue.write_buffer`, which created a Metal buffer for every
+   frame's writes and added a command buffer to every submit; a reused staging belt took the
+   spinning lite helmet (windowed) from 11.3 % to 10.1 % of a core (7 alternating runs, lower in
+   each; main thread −21 % in `sample`). What remains is mostly Metal's own per-frame work:
+   creating the render and blit encoders, `nextDrawable`, the kernel submit on Metal's queue
+   thread.
 10. **Compressed textures cut both memory and start-up.** The helmet's five 2048² maps with mips
     are 112 MB as RGBA8. ASTC 4×4 from the 1024² level down (the top level is almost never
     sampled in a 360-pt window) is 6.7 MB on the GPU and on disk, needs no JPEG decoding, and
@@ -171,6 +186,7 @@ Raw data: `results/*.json`.
     178 MB, the first frame after ~60 ms instead of ~225 ms (lite's `--scene astc`).
 11. **A resting page never collects its garbage.** JavaScriptCore collects as the page
     allocates; a pet at rest allocates nothing, so its loading garbage (file buffers, decoded
-    data) stays. The host now asks for a collection 3 s after the first frame, and the app drops
+    data) stays. The host now asks for a collection (`rt::collect_garbage`) 3 s after the first
+    frame, and the app drops
     its references to file buffers once they are uploaded: −4 MB for the default helmet, the
     rest of the ASTC files for `--scene astc`.

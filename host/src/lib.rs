@@ -174,22 +174,6 @@ fn parse_opts(spec: &Spec) -> Opts {
 
 static TOOLS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Runs right after the runtime: keeps count of the page's pending animation-frame callbacks, so
-/// the host can tell a frame the page will draw from a wake-up nobody asked a picture of (a
-/// redraw request, an occlusion change, a request the page cancelled) and skip acquiring a
-/// drawable for the latter.
-const PRELUDE: &str = r#"(() => {
-  const raf = globalThis.requestAnimationFrame, caf = globalThis.cancelAnimationFrame;
-  const pending = new Set();
-  globalThis.requestAnimationFrame = function (cb) {
-    const id = raf.call(globalThis, (t) => { pending.delete(id); cb(t); });
-    pending.add(id);
-    return id;
-  };
-  globalThis.cancelAnimationFrame = function (id) { pending.delete(id); caf.call(globalThis, id); };
-  globalThis.__desktop_pendingFrames = () => pending.size;
-})();"#;
-
 fn install_sys(c: Ctx, sys: Value) {
     let def = |name: &str, f: Value| sys.set(c, name, f);
     def("now", c.function(|c, _, _| Ok(c.num(rt::page_now()))));
@@ -376,7 +360,6 @@ impl Page {
             webgpu::set_window_target(t, w, h);
         }
         c.eval(&runtime, "runtime.js").map_err(|e| format!("runtime.js: {e}"))?;
-        c.eval(PRELUDE, "desktop-prelude.js").map_err(|e| format!("prelude: {e}"))?;
         c.eval(&app, "app.js").map_err(|e| format!("app.js: {e}"))?;
         let _ = webgpu::end_window_frame();
         if let Some(t) = &o.test {
@@ -694,9 +677,9 @@ impl App {
     fn render(&mut self, now: f64) {
         let Some(page) = &self.page else { return };
         let c = page.ctx();
-        // nothing will draw (no frame callbacks pending): don't acquire a drawable for it
-        let pending = call_page(c, "__desktop_pendingFrames", &[]).map(|v| v.to_num(c)).unwrap_or(1.0);
-        if pending < 1.0 && SHOT.with(|s| s.borrow().is_none()) {
+        // nothing will draw (no frame callbacks pending: a redraw request, an occlusion change, a
+        // frame the page asked for and cancelled): don't acquire a drawable for it
+        if !rt::frame_pending(c) && SHOT.with(|s| s.borrow().is_none()) {
             self.skipped += 1;
             if debug() {
                 say!("frame skipped: nothing to draw ({} so far)", self.skipped);
@@ -764,7 +747,7 @@ impl App {
         webgpu::poll();
         if self.gc_at.is_some_and(|t| Instant::now() >= t) {
             self.gc_at = None;
-            c.gc();
+            rt::collect_garbage(c);
             if debug() {
                 say!("collected the page's loading garbage");
             }
@@ -962,29 +945,12 @@ impl ApplicationHandler<UserEvent> for App {
     }
 }
 
-/// macOS malloc keeps freed large blocks in a cache, dirty: after loading (decoded 2048² images
-/// and their upload copies are 16 MB each) that is ~200 MB of footprint holding nothing. The
-/// cache can only be turned off before malloc starts, by environment, so the host restarts itself
-/// once with it (the app bundle's Info.plist sets it too, so a Finder launch needs no restart).
-#[cfg(target_os = "macos")]
-fn without_malloc_large_cache() {
-    use std::os::unix::process::CommandExt;
-    const VAR: &str = "MallocLargeCache";
-    if std::env::var_os(VAR).is_some() {
-        // set for this process; don't hand it down to agents and other children
-        unsafe { std::env::remove_var(VAR) };
-        return;
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        let err = std::process::Command::new(exe).args(std::env::args_os().skip(1)).env(VAR, "0").exec();
-        eprintln!("[desktop] restart without the malloc large cache failed: {err}");
-    }
-}
-
 /// Run the pet: parse the command line, open the window (or render headless) and never return.
 pub fn run(spec: Spec) -> ! {
-    #[cfg(target_os = "macos")]
-    without_malloc_large_cache();
+    // freed large blocks (decoded 2048² images, their upload copies) would stay in malloc's cache,
+    // dirty: ~200 MB of footprint holding nothing (the app bundle's Info.plist sets it too, so a
+    // Finder launch needs no restart)
+    rt::without_malloc_large_cache();
     let o = parse_opts(&spec);
     let _ = SPEC.set(spec);
     TOOLS.store(o.test.is_some(), std::sync::atomic::Ordering::Relaxed);
