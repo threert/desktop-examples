@@ -1,0 +1,5 @@
+{
+  "name": "helmet-electron-baseline",
+  "private": true,
+  "main": "main.js"
+}

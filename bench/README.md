@@ -1,0 +1,120 @@
+# ThreeRT desktop host vs Electron
+
+Each example runs the identical `app.js` (three.js r187 `WebGPURenderer`, the same scene, the
+same frame governor) on two hosts:
+
+* **Native**: `out/<Name>.app`, one process. The system JavaScriptCore with its JIT (the app is
+  signed with `com.apple.security.cs.allow-jit`), `threert-webgpu` (`navigator.gpu` over
+  wgpu/Metal), the `threert-desktop` host (`../host`).
+* **Electron 44.10.2** (Chromium WebGPU/Dawn): `examples/<id>/electron/`, a transparent,
+  frameless, always-on-top `BrowserWindow`, the same host bridge over sync IPC,
+  `setIgnoreMouseEvents(true, { forward: true })` for click-through.
+
+## Results
+
+Apple M3 Max, macOS 26.6.2, 2026-12-06. Helmet: 3 interleaved runs per scenario; Hotline: 2.
+CPU is percent of one core summed over every process of the app (median, range in brackets);
+memory is the summed physical footprint. Lower is better everywhere.
+
+### Helmet
+
+![Helmet results](../docs/bench-helmet.png)
+
+| | ThreeRT native | Electron 44 | native vs Electron |
+|---|---|---|---|
+| on disk | **7.8 MiB** | 293.3 MiB | -97 % |
+| processes | **1** | 4 | |
+| first frame (median of all launches) | 0.72 s (0.65–1.28) | 0.83 s (0.71–2.09) | -13 % |
+| CPU, at rest | 0.61 % (0.36–1.17) | 0.14 % (0.09–0.20) | +319 % |
+| CPU, spinning, 60 fps | 9.58 % (7.51–11.44) | 11.82 % (8.74–18.63) | -19 % |
+| memory, at rest | 486 MB | 398 MB | +22 % |
+| memory, spinning, 60 fps | 771 MB | 821 MB | -6 % |
+
+### Hotline
+
+![Hotline results](../docs/bench-hotline.png)
+
+| | ThreeRT native | Electron 44 | native vs Electron |
+|---|---|---|---|
+| on disk | **6.0 MiB** | 291.4 MiB | -98 % |
+| processes | **1** | 4 | |
+| first frame (median of all launches) | 2.34 s (2.20–4.29) | 3.19 s (1.85–5.52) | -26 % |
+| CPU, at rest (idle gestures) | 1.08 % (1.08–1.32) | 1.44 % (1.44–1.93) | -25 % |
+| CPU, agent working, 30 fps | 9.41 % (9.41–9.93) | 13.84 % (13.84–15.13) | -32 % |
+| memory, at rest (idle gestures) | 438 MB | 451 MB | -3 % |
+| memory, agent working, 30 fps | 829 MB | 883 MB | -6 % |
+
+**Reading it.**
+
+* **Size and processes** are the runtime's clearest win: ~8 MiB and one process against ~290 MiB
+  and four.
+* **While the pet animates** the native host uses less CPU: −19 % spinning the helmet at 60 fps,
+  −32 % with Hotline's agent at work (ranges overlap for the helmet: Electron's spread is wide).
+* **First frame** is about the same; both include decoding the helmet's five 2048² JPEGs or
+  Hotline's agent probing, and vary by a second between launches.
+* **Memory** is a draw, as before: it is the GPU driver's on both hosts. The native helmet holds
+  ~90 MB more at rest. `malloc_history` puts the largest live allocations in the Metal driver's
+  command-buffer storage (`renderCommandEncoderWithDescriptor` → `IOGPUResourceCreate`), pooled
+  after three's startup passes (the PMREM's cube faces and mips, mipmaps for five 2048² textures):
+  the next thing to try is splitting that startup work into smaller command buffers.
+* **At rest the helmet's native CPU is higher** (0.61 % vs 0.14 %) — not from drawing: a resting
+  helmet requests no frames. In one profile taken while the cursor moved over the pet's window,
+  the host acquired Metal drawables for empty frames (about 33 a second) on the click-through
+  path (finding 4 below). The host should acquire a drawable only when the page draws, and watch
+  the cursor without a global monitor; both are open host work. Hotline at rest, which does draw
+  its idle gestures, is lower natively (1.08 % vs 1.44 %).
+
+
+## How it is measured
+
+`node bench/measure.mjs --app helmet|hotline [--reps 3] [--settle 10] [--duration 30]`
+
+* **Same conditions.** Same window size at the display's 2× scale, same fps cap (the native host's
+  frame governor; in Electron a frame-level `requestAnimationFrame` gate in the preload), MSAA on,
+  a fresh data directory per run. Targets alternate order every repetition.
+* **Scenarios.** Helmet: `idle` (loaded and resting: no frames after the first) and `spin` (the
+  showcase spin, a new frame at every one of the 60 fps cap's ticks). Hotline: `idle`
+  (connected, nothing to do: the robot's sparse idle gestures are the only frames) and `work` (the
+  offline demo agent runs turns back to back: typing robot, streaming text, 30 fps). In bench
+  mode the apps ignore input and never take the mouse, so the user can keep working.
+* **Metrics.** `top -l N -s 1` over each app's whole process tree (Electron: main, GPU, renderer
+  and network/utility helpers): CPU (percent of one core), MEM (physical footprint). 10–12 s
+  settle, then 30 one-second samples (the first, delta-less sample dropped). Medians over the
+  repetitions, ranges in brackets. First frame = launch → the page's first rendered frame (its
+  `console.log` stamp). Disk = `du` of what ships (Electron: `Electron.app` + the same resources +
+  the baseline's files).
+* **Validity.** macOS occludes windows while the screen sleeps or is locked, and both hosts stop
+  drawing; such runs are marked invalid and left out. Each run also records whether there was
+  keyboard or mouse input while it was sampled (`userInput`), see the click-through note below.
+* **Not measured.** GPU time and package power need `powermetrics` (root). Both hosts draw the
+  same frames with the same shaders; Chromium adds a compositor pass for the transparent window.
+
+Raw data: `results/*.json`.
+
+## Findings along the way
+
+1. **JavaScriptCore JITs only with `allow-jit`.** Ad-hoc signed without it, JSC stays in its
+   interpreter: three.js's per-frame submit took 2.75 ms instead of 0.62 ms. `build.mjs` signs
+   every app (and the bare binary) with its `<Name>.entitlements`.
+2. **three.js r187's `WebGPURenderer.render()` starts a `requestAnimationFrame` loop that never
+   stops.** A page that renders on demand still wakes every vsync. Both apps stop it after each
+   render (`renderer._animation.stop()`); its bookkeeping already ran inside `render()`.
+3. **An fps cap must keep `cancelAnimationFrame` working.** The first Electron baseline capped
+   rAF by wrapping each callback in its own re-requesting `tick`: the id three got back went stale
+   as soon as a frame was deferred, so three could not stop its loop, and the loop, always first in
+   the frame's callback list, claimed every frame the cap allowed. The app's own frames never ran
+   (the helmet never drew in Electron) or ran late. The preload now gates whole frames: callbacks
+   queue, a due frame runs all of them, ids stay valid. (Hotline's 2026-12-05 Electron numbers
+   were taken with the old cap.)
+4. **Click-through costs a little while the mouse moves.** Transparent pixels must pass clicks to
+   the desktop, yet the pet must notice the cursor arriving over a drawn pixel. The native host
+   ignores mouse events on its window and, only while it does, watches the cursor with an
+   `NSEvent` global monitor (no polling; nothing fires while the mouse is still). A global monitor
+   is called for every mouse move anywhere on screen, so the native host wakes while you move the
+   mouse elsewhere. Electron's `forward` sets only
+   `acceptsMouseMovedEvents` on the window (no global monitor), so mouse moves elsewhere do not
+   wake it. Runs with user input are flagged in the data.
+5. **Memory is the GPU driver's.** The footprint is dominated by Metal allocations ("owned
+   physical footprint (graphics)"): textures and their mips, render targets, the PMREM, MSAA
+   buffers, pipelines. three.js itself tracks a fraction of it. Both hosts hold the same GPU
+   resources; Electron adds its renderer, main and helper processes on top.

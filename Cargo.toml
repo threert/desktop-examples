@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = ["host", "examples/hotline", "examples/helmet"]
+# ThreeRT's own crates are path dependencies inside the submodule, not members
+exclude = ["vendor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+threert-desktop = { path = "host" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

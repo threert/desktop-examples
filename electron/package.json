@@ -1,0 +1,7 @@
+{
+  "name": "threert-desktop-examples-electron",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Electron, only for the baselines in examples/*/electron (the resource comparison)",
+  "devDependencies": { "electron": "44.10.2" }
+}

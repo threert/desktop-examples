@@ -1,0 +1,4 @@
+[submodule "vendor/ThreeRT"]
+	path = vendor/ThreeRT
+	url = https://github.com/meshy-dev/ThreeRT.git
+	shallow = true
