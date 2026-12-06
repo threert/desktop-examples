@@ -114,7 +114,26 @@ Raw data: `results/*.json`.
    mouse elsewhere. Electron's `forward` sets only
    `acceptsMouseMovedEvents` on the window (no global monitor), so mouse moves elsewhere do not
    wake it. Runs with user input are flagged in the data.
-5. **Memory is the GPU driver's.** The footprint is dominated by Metal allocations ("owned
-   physical footprint (graphics)"): textures and their mips, render targets, the PMREM, MSAA
-   buffers, pipelines. three.js itself tracks a fraction of it. Both hosts hold the same GPU
-   resources; Electron adds its renderer, main and helper processes on top.
+5. **Memory is mostly the GPU driver's** — once the malloc cache below is out of the way.
+   The lite helmet's 182 MB at rest is 146 MB of Metal allocations: five 2048² textures with mips
+   (112 MB), the MSAA/HDR targets (~29 MB), the environment (4 MB). Both hosts hold the same GPU
+   resources for the same app; Electron adds its renderer, main and helper processes on top.
+6. **macOS malloc keeps freed large blocks.** Loading a 2048² texture passes through 16 MB
+   buffers (the decoded image, its upload copy); freed, they stayed in malloc's large cache,
+   dirty: ~210 MB of the helmet's resting footprint held nothing (`vmmap` shows the regions
+   "empty"). `malloc_zone_pressure_relief` does not release them; `MallocLargeCache=0` does, and
+   it only works from process start. The host now restarts itself once with it (the app bundles
+   also set it in `LSEnvironment`): the lite helmet at rest went from 400 MB to 182 MB, the
+   three.js helmet from 488 MB to 246 MB.
+7. **Wake-ups that draw nothing should not cost a drawable.** The host used to acquire a
+   `CAMetalLayer` drawable whenever anything asked for a frame — a redraw request, an occlusion
+   change, a frame the page then cancelled — and a resting pet was seen doing that ~33 times a
+   second while the cursor moved over its window. A prelude now counts the page's pending
+   animation-frame callbacks; with none, the host skips the frame (`DESKTOP_DEBUG=1` logs it).
+8. **A destroyed GPU texture keeps its memory in this runtime.** Building a 2048² texture and
+   keeping only its lower mips (then destroying it) left the footprint unchanged; decoding at the
+   final size is the way (`--scene tex1024`). To fix in the runtime (wgpu/Metal), not the app.
+9. **The runtime has a per-frame floor.** A page doing nothing but one uniform write and one MSAA
+   pass of five draws costs 5.7–7.0 % of a core at 60 fps in the headless host; the lite helmet
+   costs 6.5–7.4 %, three.js 10.9–11.0 %. Below lite, the time is the runtime's (JS-side command
+   encoding, the bridge, wgpu, the Metal driver): that is where the next gains are.
