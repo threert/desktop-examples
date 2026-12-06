@@ -26,6 +26,8 @@ const EXAMPLES = {
   },
   helmet: { name: "Helmet", display: "ThreeRT Helmet", bundleId: "dev.threert.helmet", plist: "" },
   // the same pet drawn by three.js: the pixel reference for lite, and a benchmark data point
+  // an interactive screensaver made of the apps on the Mac (ThreeRT.os); its own host for now
+  iconremix: { name: "IconRemix", display: "ThreeRT Icon Remix", bundleId: "dev.threert.iconremix", plist: "" },
   "helmet-three": { name: "HelmetThree", display: "ThreeRT Helmet (three.js)", bundleId: "dev.threert.helmet-three", plist: "", assets: "examples/helmet/assets", skip: ["studio.pmrem", "astc-4x4-1024"], entitlements: "examples/helmet/Helmet.entitlements" },
 };
 const picked = args.filter((a) => !a.startsWith("--"));
