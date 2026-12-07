@@ -19,6 +19,7 @@ export interface Desktop {
   dragWindow(): void;
   setFps(fps: number): void;
   setCursor?(name: string): void;
+  /** take the keyboard: activates the app (a click on the pet alone does not) */
   focus(): void;
   quit(): void;
 }

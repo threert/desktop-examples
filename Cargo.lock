@@ -2251,7 +2251,6 @@ dependencies = [
 name = "threert-desktop"
 version = "0.1.0"
 dependencies = [
- "block2 0.5.1",
  "libc",
  "objc2 0.5.3",
  "objc2-app-kit 0.2.2",

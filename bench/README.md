@@ -138,14 +138,22 @@ Raw data: `results/*.json`.
    (the helmet never drew in Electron) or ran late. The preload now gates whole frames: callbacks
    queue, a due frame runs all of them, ids stay valid. (Hotline's 2026-12-05 Electron numbers
    were taken with the old cap.)
-4. **Click-through costs a little while the mouse moves.** Transparent pixels must pass clicks to
-   the desktop, yet the pet must notice the cursor arriving over a drawn pixel. The native host
-   ignores mouse events on its window and, only while it does, watches the cursor with an
-   `NSEvent` global monitor (no polling; nothing fires while the mouse is still). A global monitor
-   is called for every mouse move anywhere on screen, so the native host wakes while you move the
-   mouse elsewhere. Electron's `forward` sets only
-   `acceptsMouseMovedEvents` on the window (no global monitor), so mouse moves elsewhere do not
-   wake it. Runs with user input are flagged in the data.
+4. **A pet should hear the mouse only over itself.** Transparent pixels must pass clicks to the
+   desktop, yet the pet must notice the cursor arriving over a drawn pixel. The host used to
+   watch the cursor with an `NSEvent` global monitor while its window ignored the mouse, and a
+   global monitor runs for every mouse move anywhere on screen. Now the window has a tracking
+   area (mouse-moved, active always): the window server reports moves inside it even while the
+   window ignores clicks, and none outside it. The second way to hear every move is to be the
+   active app: macOS sends the active app all mouse moves, wherever the cursor is (a bare AppKit
+   window: 69 wake-ups in 3 s of moving the mouse elsewhere, 0 when inactive). A click made the
+   pet active, and so did launching it; now neither does (the window flag behind a
+   non-activating `NSPanel`; the app takes the keyboard only when its page calls
+   `desktop.focus()`, as Hotline does on a click). Measured on the helmet, 3 s of moving the mouse
+   elsewhere on screen after you have hovered over it: 79 wake-ups and 43 ms of CPU before, 1
+   and 0 ms now; after you have clicked or dragged it as well: still 1 and 0 ms. Electron's
+   `forward` only sets `acceptsMouseMovedEvents`, which by itself brings a window that ignores the
+   mouse no moves at all (checked with a bare AppKit window), and a click activates Electron like
+   any app. Runs with user input are flagged in the data.
 5. **Memory is mostly the GPU driver's** — once the malloc cache below is out of the way.
    The lite helmet's 182 MB at rest is 146 MB of Metal allocations: five 2048² textures with mips
    (112 MB), the MSAA/HDR targets (~29 MB), the environment (4 MB). Both hosts hold the same GPU

@@ -23,6 +23,7 @@ export interface NativeHotline {
   setCursor?(name: string): void;
   relaunch?(): void;
   dragWindow(): void;
+  /** take the keyboard: activates the app (a click on the pet alone does not) */
   focus(): void;
   setFps(fps: number): void;
   setFrame(x: number | null, y: number | null, w: number, h: number): void;

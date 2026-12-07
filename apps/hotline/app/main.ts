@@ -886,6 +886,9 @@ async function main() {
         mods = a;
         break;
       case "down": {
+        // a click on the phone takes the keyboard (type to talk, Enter, Esc, ⌘V): the host's
+        // window no longer activates the app by itself
+        native.focus();
         if (app.mode === "menu" && !ui.menu.contains(a, b)) setMode(null);
         const p = hud.at(a, b);
         if (p) { pressed = { panel: p, hit: p.hitAt(a, b)?.id ?? null, pick: null, x: a, y: b, button: c, orbit: false, lx: a, ly: b, lt: now(), vx: 0, vy: 0 }; break; }

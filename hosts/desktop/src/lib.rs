@@ -28,7 +28,7 @@ use threert_webgpu as webgpu;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowAttributes, WindowId, WindowLevel};
 
@@ -112,8 +112,6 @@ pub fn request(r: HostRequest) {
 #[derive(Debug, Clone)]
 pub enum UserEvent {
     Wake,
-    /// the cursor moved over our window's rectangle while it ignores the mouse (logical px)
-    GlobalMouse(f64, f64),
 }
 
 pub struct Opts {
@@ -485,13 +483,10 @@ struct Win {
     occluded: bool,
     passthrough: bool,
     cursor: (f64, f64),
-    #[cfg(target_os = "macos")]
-    monitor: Option<mac::Monitor>,
 }
 
 struct App {
     o: Opts,
-    proxy: EventLoopProxy<UserEvent>,
     win: Option<Win>,
     page: Option<Page>,
     next_frame: f64,
@@ -572,10 +567,13 @@ impl App {
         surface.configure(webgpu::device(), &config);
         window.set_ime_allowed(true);
         #[cfg(target_os = "macos")]
-        let monitor = {
+        {
             mac::configure_window(&window);
-            mac::Monitor::install(&window, self.proxy.clone())
-        };
+            mac::track_mouse(&window);
+            if !self.o.dock {
+                mac::stay_in_background(&window);
+            }
+        }
         self.win = Some(Win {
             window,
             surface,
@@ -584,8 +582,6 @@ impl App {
             occluded: false,
             passthrough: false,
             cursor: (-1.0, -1.0),
-            #[cfg(target_os = "macos")]
-            monitor,
         });
         let (lw, lh) = self.logical();
         let page = Page::boot(&self.o, lw, lh, scale, None)?;
@@ -602,10 +598,6 @@ impl App {
             }
             w.passthrough = on;
             let _ = w.window.set_cursor_hittest(!on);
-            #[cfg(target_os = "macos")]
-            if let Some(m) = &w.monitor {
-                m.set_active(on);
-            }
         }
     }
 
@@ -798,26 +790,7 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn user_event(&mut self, el: &ActiveEventLoop, ev: UserEvent) {
-        match ev {
-            UserEvent::Wake => {}
-            UserEvent::GlobalMouse(x, y) => {
-                let Some(page) = &self.page else { return };
-                let c = page.ctx();
-                let h = hit(c, x, y);
-                if debug() {
-                    say!("global ({x:.0},{y:.0}) hit={h}");
-                }
-                if self.win.as_ref().is_some_and(|w| w.passthrough) {
-                    if h {
-                        self.set_passthrough(false);
-                        input(c, "move", x, y, 0.0, None);
-                    } else {
-                        // over the window, on a transparent pixel: the page may still care
-                        input(c, "near", x, y, 0.0, None);
-                    }
-                }
-            }
-        }
+        let UserEvent::Wake = ev;
         self.step(el);
     }
 
@@ -857,8 +830,22 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CursorMoved { position, .. } => {
                 let (x, y) = (position.x / w.scale, position.y / w.scale);
                 w.cursor = (x, y);
-                input(c, "move", x, y, 0.0, None);
-                if !buttons_held(self.buttons_down) && !hit(c, x, y) {
+                // the tracking area (mac::track_mouse) reports moves over the window whether it
+                // takes the mouse or not, so the window flips here, on the move that needs it
+                if buttons_held(self.buttons_down) {
+                    // a press or a drag that began on the pet: it keeps the mouse until the release
+                    input(c, "move", x, y, 0.0, None);
+                } else if hit(c, x, y) {
+                    self.set_passthrough(false);
+                    input(c, "move", x, y, 0.0, None);
+                } else if w.passthrough {
+                    // over the window, on a transparent pixel: the page may still care
+                    if debug() {
+                        say!("near ({x:.0},{y:.0})");
+                    }
+                    input(c, "near", x, y, 0.0, None);
+                } else {
+                    input(c, "move", x, y, 0.0, None);
                     self.set_passthrough(true);
                 }
             }
@@ -981,18 +968,18 @@ pub fn run(spec: Spec) -> ! {
     {
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
         builder.with_activation_policy(if o.dock { ActivationPolicy::Regular } else { ActivationPolicy::Accessory });
+        // a pet starts in the background: launching it (at login, say) leaves your app active
+        builder.with_activate_ignoring_other_apps(o.dock);
         builder.with_default_menu(false);
     }
     let el = builder.build().expect("event loop");
-    let proxy = el.create_proxy();
-    let waker = Mutex::new(proxy.clone());
+    let waker = Mutex::new(el.create_proxy());
     rt::set_waker(move || {
         let _ = waker.lock().unwrap().send_event(UserEvent::Wake);
     });
     let fps = o.fps;
     let mut app = App {
         o,
-        proxy,
         win: None,
         page: None,
         next_frame: 0.0,
