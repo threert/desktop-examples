@@ -416,6 +416,55 @@ async function main() {
   if (!bench) setTimeout(() => { crab.play("wave"); wake(2.5); }, 500); // hello
   setTimeout(fidget, (TIME.fidget[0] + rand() * 4) * 1000);
 
+  // ---- rig views, for pictures of the binding: "skin" colours every vertex by its bones'
+  // weights (one hue per bone, blended where a limb bends), "bones" ghosts the body and draws the
+  // skeleton over it; null is his normal look
+  const looks = new Map(crab.meshes.map((m) => [m, { material: m.material, color: m.geometry.getAttribute("color") }]));
+  const rigView: THREE.Object3D[] = [];
+  function setView(mode: "skin" | "bones" | null) {
+    for (const o of rigView.splice(0)) o.removeFromParent();
+    for (const [m, l] of looks) {
+      m.material = l.material;
+      if (l.color) m.geometry.setAttribute("color", l.color); else m.geometry.deleteAttribute("color");
+    }
+    if (mode === "skin") {
+      const hue = (i: number) => new THREE.Color().setHSL((i * 0.618034) % 1, 0.78, 0.55);
+      const skinMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
+      for (const m of crab.meshes) {
+        const g = m.geometry, si = g.getAttribute("skinIndex"), sw = g.getAttribute("skinWeight");
+        const col = new Float32Array(si.count * 3), c = new THREE.Color();
+        for (let i = 0; i < si.count; i++) {
+          for (let k = 0; k < 4; k++) {
+            const w = sw.getComponent(i, k);
+            if (!w) continue;
+            c.copy(hue(si.getComponent(i, k)));
+            col[i * 3] += c.r * w; col[i * 3 + 1] += c.g * w; col[i * 3 + 2] += c.b * w;
+          }
+        }
+        g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+        m.material = skinMat;
+      }
+    } else if (mode === "bones") {
+      const ghost = new THREE.MeshBasicMaterial({ color: 0xf74c00, transparent: true, opacity: 0.28, depthWrite: false });
+      for (const m of crab.meshes) m.material = ghost;
+      const lines = new THREE.SkeletonHelper(crab.model);
+      lines.setColors(new THREE.Color(0xffffff), new THREE.Color(0xffd23a));
+      const lm = lines.material as THREE.LineBasicMaterial;
+      lm.depthTest = false; lm.transparent = true;
+      lines.renderOrder = 10;
+      scene.add(lines);
+      rigView.push(lines);
+      const dot = new THREE.SphereGeometry(0.028, 12, 8);
+      const dotMat = new THREE.MeshBasicMaterial({ color: 0x1b2a4a, depthTest: false, transparent: true });
+      for (const b of crab.bones.values()) {
+        const d = new THREE.Mesh(dot, dotMat);
+        d.renderOrder = 11;
+        b.add(d);
+        rigView.push(d);
+      }
+    }
+  }
+
   // ---- test hooks (headless)
   (globalThis as any).__ferris_test = {
     crab,
@@ -444,6 +493,7 @@ async function main() {
       rafPending = true; requestAnimationFrame(() => { rafPending = false; frame(); });
       await wait(30);
     },
+    view: setView,
     /** back to live behaviour */
     live: () => { frozen = false; crab.mixer.stopAllAction(); crab.action("rest").reset().play(); crab.loop = "rest"; crab.shot = null; wake(1); },
     play: (name: Shot) => { crab.play(name); wake(2); },

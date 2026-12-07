@@ -95,6 +95,7 @@ views and clips):
 B=target/release/ferris
 $B --headless 460x320@2 --resources out/ferris --data-dir /tmp/fe --test apps/ferris/tests/shots.js  # behaviour: 24 checks
 $B --headless 460x320@2 --resources out/ferris --data-dir /tmp/fe --test apps/ferris/tests/look.js   # a picture of every clip
+$B --headless 460x320@2 --resources out/ferris --data-dir /tmp/fe --test apps/ferris/tests/rig.js    # skin weights and skeleton in 8 poses
 node apps/ferris/tools/record.mjs   # the tour (tests/rec/tour.js) → out/recordings/ferris/ferris.mp4 + .gif
 ```
 
