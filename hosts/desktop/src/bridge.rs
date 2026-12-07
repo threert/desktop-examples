@@ -2,7 +2,7 @@
 //!
 //! Every app gets: `info`, its config and window position in its data directory
 //! (`~/Library/Application Support/<Spec::data_name>`, or `--data-dir`), `readBinary` for files
-//! shipped in its resources, and the window calls (hit test, drag, fps, frame, on-top, cursor,
+//! shipped in its resources, and the window calls (hit test, drag + held buttons, fps, frame, on-top, cursor,
 //! quit). With the `agent` feature it also gets file access for its own panels (workspace
 //! listing, memory files, session stores; plugins get their own, narrower host object, see
 //! `plugins.rs`), plus the plugin and voice calls. Slow things (folder picker, git,
@@ -310,6 +310,10 @@ pub fn install(c: Ctx, native: Value, o: &Opts) {
     def("cursor", c.function(|c, _, _| {
         // the pointer on screen, logical points, top-left origin: [x, y]
         Ok(crate::cursor_position().map(|(x, y)| c.json(&serde_json::json!([x, y]).to_string())).unwrap_or(c.null()))
+    }));
+    def("mouseButtons", c.function(|c, _, _| {
+        // held buttons (bit 0 = left): after dragWindow() this is how the page sees the drop
+        Ok(c.num(crate::mouse_buttons() as f64))
     }));
     def("focus", c.function(|c, _, _| {
         request(HostRequest::Focus);

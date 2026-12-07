@@ -1,0 +1,17 @@
+{
+  "id": "ferris",
+  "name": "Ferris",
+  "title": "ThreeRT Ferris",
+  "kind": "pet",
+  "renderer": "webgpu",
+  "engine": "three",
+  "summary": "Ferris the crab, the Rust mascot, as a skinned and animated desk pet.",
+  "targets": {
+    "desktop": {
+      "platforms": ["macos"],
+      "window": "pet",
+      "bundleId": "dev.threert.ferris"
+    }
+  },
+  "formFactors": ["desktop"]
+}
