@@ -481,11 +481,21 @@ fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
                 VCLOCK.with(|v| v.set(Some(now + step)));
                 continue;
             }
-            // nothing to draw: jump to the next timer, or wait (really) for native work to answer
+            // nothing to draw
             let wake = WAKE_AT.with(|w| w.get());
-            if wake.is_finite() {
+            if let Some(enc) = encoder.as_mut().filter(|_| RECORDING.with(|r| r.get()) && frames > 0) {
+                // while recording, a pause is part of the video: the picture stays on screen for as
+                // long as page time passes (in real time when only native work can end it)
+                if !wake.is_finite() {
+                    std::thread::sleep(Duration::from_secs_f64(step / 1000.0));
+                }
+                enc.frame(off.texture());
+                VCLOCK.with(|v| v.set(Some(now + step)));
+            } else if wake.is_finite() {
+                // not recording yet: jump to the next timer
                 VCLOCK.with(|v| v.set(Some(wake.max(now))));
             } else {
+                // wait (really) for native work to answer
                 std::thread::sleep(Duration::from_millis(1));
             }
             webgpu::poll();
