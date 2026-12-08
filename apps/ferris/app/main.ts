@@ -49,11 +49,12 @@ const TIME = { settle: 6, fidget: [5, 13] as [number, number], sleepAfter: 180, 
 function shadowTexture(): THREE.CanvasTexture {
   const c = new OffscreenCanvas(256, 128);
   const g = c.getContext("2d")!;
-  const r = g.createRadialGradient(128, 64, 0, 128, 64, 128);
+  // a circle squashed into the canvas's 2:1 (the whole of it: no straight edge)
+  const r = g.createRadialGradient(128, 128, 0, 128, 128, 128);
   r.addColorStop(0, "rgba(40,14,0,0.55)");
   r.addColorStop(0.45, "rgba(40,14,0,0.30)");
   r.addColorStop(1, "rgba(40,14,0,0)");
-  g.setTransform(1, 0, 0, 0.5, 0, 32);
+  g.setTransform(1, 0, 0, 0.5, 0, 0);
   g.fillStyle = r;
   g.fillRect(0, 0, 256, 256);
   const t = new THREE.CanvasTexture(c as unknown as HTMLCanvasElement);
