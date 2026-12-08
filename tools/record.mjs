@@ -6,10 +6,12 @@
 //   node tools/record.mjs <app> [clip ...] [--size 1280x800@1.5] [--scene demo] [--out out/recordings/<example>]
 // Needs `node build.mjs <example> --app --release` first, and ffmpeg. Hosts with --record: iconremix and
 // every app on hosts/desktop (`run_app` / `run`). `--scene` is passed to the app (the photo apps' `demo`
-// is their synthetic library: nobody's photos in a video).
+// is their synthetic library: nobody's photos in a video). `--bundle` runs out/<Name>.app through
+// `open` instead of the bare binary, so the app's own macOS permissions apply (the photo apps' library
+// access is granted to the bundle, not to the shell): use it only for private takes of a real library.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 const root = join(import.meta.dirname, "..");
 const args = process.argv.slice(2);
@@ -23,7 +25,9 @@ if (!existsSync(join(rec, "lib.js"))) { console.error(`${id} has no recordings (
 const picked = clips.length ? clips : JSON.parse(readFileSync(join(rec, "clips.json"), "utf8"));
 const size = opt("--size", "1280x800@1.5");
 const scene = opt("--scene");
-const out = join(root, opt("--out", join("out", "recordings", id)));
+const viaBundle = args.includes("--bundle");
+const manifest = JSON.parse(readFileSync(join(here, "app.json"), "utf8"));
+const out = resolve(root, opt("--out", join("out", "recordings", id)));
 const bin = join(root, "target", "release", id);
 if (!existsSync(bin)) { console.error(`build it first: node build.mjs ${id} --app --release`); process.exit(1); }
 mkdirSync(out, { recursive: true });
@@ -69,8 +73,22 @@ for (const clip of picked) {
   const data = join("/tmp", `${id}-rec-data-${clip}`);
   rmSync(data, { recursive: true, force: true });
   const silent = join(out, `${clip}.silent.mp4`);
-  const r = spawnSync(bin, ["--headless", size, "--resources", join(root, "out", id), "--record", silent, "--no-capture", "--test", script, "--data-dir", data, "--timeout", "1800", ...(scene ? ["--scene", scene] : [])], { encoding: "utf8", maxBuffer: 64 << 20 });
-  const log = `${r.stdout}${r.stderr}`;
+  const hostArgs = ["--headless", size, "--record", silent, "--no-capture", "--test", script, "--timeout", "1800", ...(scene ? ["--scene", scene] : [])];
+  let r, log;
+  if (viaBundle) {
+    // the bundle keeps its own data dir (and caches): it is the app the user runs
+    const app = join(root, "out", `${manifest.name}.app`);
+    // (two files: one opened twice would have the streams overwrite each other)
+    const outLog = join("/tmp", `${id}-rec-${clip}.out.log`), errLog = join("/tmp", `${id}-rec-${clip}.err.log`);
+    for (const f of [outLog, errLog]) rmSync(f, { force: true });
+    r = spawnSync("open", ["-W", "-n", app, "--stdout", outLog, "--stderr", errLog, "--args", ...hostArgs], { encoding: "utf8" });
+    log = [outLog, errLog].map((f) => (existsSync(f) ? readFileSync(f, "utf8") : "")).join("");
+    // open -W does not pass the app's exit code on: judge by the recorder's own report
+    if (r.status === 0 && !/recorded \d+ frames .*\(ok\)/.test(log)) r = { status: 1 };
+  } else {
+    r = spawnSync(bin, [...hostArgs, "--resources", join(root, "out", id), "--data-dir", data], { encoding: "utf8", maxBuffer: 64 << 20 });
+    log = `${r.stdout}${r.stderr}`;
+  }
   for (const l of log.split("\n")) if (/\[rec\]|recorded|error|FAIL/i.test(l) && !/\[sfx\]/.test(l)) console.log(`  ${clip}: ${l.trim()}`);
   if (r.status !== 0) { console.error(log.slice(-3000)); throw new Error(`${clip}: exit ${r.status}`); }
   const events = [...log.matchAll(/\[sfx\] ([\d.]+) ([\d.]+) (.+)/g)].map((m) => ({ t: Number(m[1]), vol: Number(m[2]), name: m[3].trim() }));
