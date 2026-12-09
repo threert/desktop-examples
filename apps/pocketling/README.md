@@ -97,7 +97,21 @@ cost next to nothing while it keeps its look:
   sleep bubbles and draws nothing at all, the host not even woken, until the next touch; the time
   counts as time away does.
 
-RESTNUMBERS
+A hatched pet left alone, % of one core (headless, medians of 3 interleaved runs on one host binary,
+main's page against this one; an Apple M1 shared with other work, so the absolute numbers move from
+batch to batch while the ratios hold):
+
+| | main (every frame a full render) | now |
+|---|---|---|
+| light on, 45–75 s alone (dozing) | 9.06 % | 2.37 % |
+| light on, 150–180 s alone (deep doze) | 9.06 % | 1.43 % |
+| light off, asleep | 9.26 % | 0.37 % |
+
+0.37 % is the headless host's own loop (it polls every 20 ms; a window waits for events): the asleep
+pet costs it nothing on top, no frame and no tick. Its JavaScript, per second of rest: 36–41 ms
+before, 7.6 ms dozing, 2.9 ms in the deep doze. What a dozing picture still costs is mostly the
+GPU driver's (the creature's passes are one submit). In a real window (`top`, before the creature's
+passes went to plain WebGPU): 3.2–3.4 % before, 1.2 % dozing, 0.0 % asleep.
 
 `node apps/pocketling/tools/rest.mjs [--light off] [--warm 150] [--resources <dir>] [--windowed]`
 measures it: a hatched pet left alone, the process's CPU over 30 s after a warm-up (`--warm 150`:
