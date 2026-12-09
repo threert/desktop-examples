@@ -11,7 +11,8 @@
   const P = globalThis.__pocketling;
   P.device.sound.enabled = false;
   await ready(null, () => true); // out of sight it is occluded: it draws again once it is in view
-  mark("pocketling: waiting for the cue");
+  const f = D.windowFrame() ?? [0, 0, innerWidth, innerHeight];
+  mark(`pocketling: waiting for the cue at ${Math.round(p.x)},${Math.round(p.y)},${Math.round(f[2])},${Math.round(f[3])}`);
   for (let i = 0; !cue("take-cue-arrive"); i++) await wait(4);
   placeWindow(p.x, p.y);
   action();

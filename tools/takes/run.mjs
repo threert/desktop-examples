@@ -45,8 +45,14 @@ const TAKES = {
     seconds: 16, preview: "apps/arrive/tools/preview.mjs",
     runs: [
       { app: "pocketling", director: "a1", config: hatched, res: true, rehearse: "360x372@2" },
-      // the light ray (feat/arrive): starts once the pet waits out of sight; its second bounce cues the pet
-      { app: "arrive", director: "a1", after: { run: 0, log: /waiting for the cue/ }, cueTo: { run: 0, file: "take-cue-arrive", log: /bounce[ -]?2/i } },
+      // the light ray (apps/arrive, its own --scene launch): starts once the pet waits out of sight,
+      // told where it is (bounce 2 hits the edge beside it); "cue pet" (just ahead of bounce 2, the
+      // time a log line and a window move take) cues the pet in
+      {
+        app: "arrive", scene: true, args: ["--scene", "launch", "--wait", "1.0", "--pet-lead", "0.07"],
+        after: { run: 0, log: /waiting for the cue at ([\d.,-]+)/, args: (m) => ["--pet", m[1]] },
+        cueTo: { run: 0, file: "take-cue-arrive", log: /\[arrive\] cue pet/ },
+      },
     ],
   },
   "p1-pets": {
@@ -289,6 +295,7 @@ async function live(take) {
       for (const p of pending.splice(0)) {
         const dep = p.run.after;
         if (dep && !(started[dep.run] && dep.log.test(readLog(started[dep.run].log)))) { pending.push(p); continue; }
+        if (dep?.args) p.run = { ...p.run, args: [...(p.run.args ?? []), ...dep.args(dep.log.exec(readLog(started[dep.run].log)))] };
         started[p.i] = { run: p.run, ...launch(p.run, take, logDir, extra) };
         procs.push(started[p.i]);
       }
