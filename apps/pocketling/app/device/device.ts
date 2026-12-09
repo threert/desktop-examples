@@ -17,6 +17,7 @@ import {
   type Material, type RenderTarget,
 } from 'three/webgpu';
 import type { ButtonId, TouchPhase } from '../contract';
+import { Sound } from './sound';
 import type { DesktopPetScreen } from '../pet/index';
 import { loadModel } from './assets';
 import { makeProxy, type Dims, type ButtonDims } from './shape';
@@ -109,6 +110,8 @@ export class Device {
   /** render timing, for tests */
   readonly renderMs: number[] = [];
 
+  /** the keys' tick (Web Audio); main.ts turns it off headless */
+  readonly sound = new Sound();
   constructor(canvas: HTMLCanvasElement, readonly port: Port, W: number, H: number, dpr: number) {
     this.W = W; this.H = H;
     this.renderer = new WebGPURenderer({ canvas, antialias: false, alpha: true });
@@ -328,6 +331,10 @@ export class Device {
     const isDown = k.holders.size > 0;
     if (isDown === k.down) return;
     k.down = isDown;
+    // upstream starts its audio on the first touch (a browser's autoplay rule); a desktop app may
+    // start it at once, so the first key press makes the context and ticks
+    this.sound.start();
+    this.sound.tick(isDown, id === 'b' ? 0.92 : id === 'a' ? 1.04 : 1.1);
     this.pet?.button(id, isDown);
     if (isDown) this.rig.kick(k.dims.x * 0.012, -0.02);
     this.dirty = true;
@@ -362,7 +369,7 @@ export class Device {
       case 'wheel': this.onWheel(a, b, c); break;
       case 'key': this.onKey(a, text ?? ''); break;
       case 'focus': if (!a) this.releaseAll(); break;
-      case 'visibility': this.pet?.visibility(!!a); if (a) this.invalidate(); break;
+      case 'visibility': this.pet?.visibility(!!a); if (a) { this.sound.resume(); this.invalidate(); } else this.sound.suspend(); break;
       case 'moved': if (this.pointer?.mode !== 'window') this.wake(); break;
     }
   }

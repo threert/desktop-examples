@@ -7,7 +7,7 @@
 // apps/<id>/targets/<target>/ and runs on the host family hosts/<target>/.
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = import.meta.dirname;
@@ -38,7 +38,9 @@ for (const p of picked) {
 }
 const ids = picked.length ? picked : Object.keys(APPS).filter((id) => APPS[id].targets?.[target]);
 
-const threeBuild = join(root, "node_modules", "three", "build");
+// the real path: esbuild resolves three.webgpu.js's own "./three.tsl.js" through symlinks (a worktree's
+// node_modules may be one), and two copies of the node system break shaders (ids collide)
+const threeBuild = realpathSync(join(root, "node_modules", "three", "build"));
 const threePlugin = {
   name: "three-webgpu",
   setup(b) {
