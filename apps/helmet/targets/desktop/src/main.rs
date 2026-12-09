@@ -9,5 +9,6 @@ fn main() {
         version: env!("CARGO_PKG_VERSION"),
         size: (360.0, 360.0),
         fps: 60.0,
+        window: threert_desktop::WindowKind::Pet,
     })
 }

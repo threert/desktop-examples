@@ -1,19 +1,31 @@
-//! ThreeRT desktop host: a desktop pet for macOS in one native process.
+//! ThreeRT desktop host: a desktop app for macOS in one native process.
 //!
-//! A transparent, borderless, always-on-top window whose pixels are a three.js `WebGPURenderer`
-//! scene running on the ThreeRT native runtime (`threert-jsc` = the system JavaScriptCore,
-//! `threert-webgpu` = `navigator.gpu` over wgpu/Metal). Only the pixels the scene covers are drawn
-//! and only they take the mouse: every transparent pixel clicks through to the desktop below (see
-//! [`mac`]). The app is one script (`app.js`, plus the runtime's `runtime.js`) in the resources
-//! directory; it talks to the host through `__native.desktop` (see [`bridge`]).
+//! A window whose pixels are a three.js `WebGPURenderer` scene running on the ThreeRT native
+//! runtime (`threert-jsc` = the system JavaScriptCore, `threert-webgpu` = `navigator.gpu` over
+//! wgpu/Metal). The app is one script (`app.js`, plus the runtime's `runtime.js`) in the resources
+//! directory; it talks to the host through `__native.desktop` (see [`bridge`]). Two kinds of window
+//! ([`WindowKind`]):
+//!
+//! - a **pet**: transparent, borderless, always on top. Only the pixels the scene covers are drawn
+//!   and only they take the mouse: every transparent pixel clicks through to the desktop below
+//!   (see [`mac`]).
+//! - a **saver**: one borderless window over the whole main screen at the screen-saver level
+//!   (above the menu bar, the Dock and full-screen apps). It is transparent until the page says
+//!   otherwise (`desktop.setOpaque`), so a saver can grow out of the desktop and fade back into it.
+//!   With `--idle <s>` it starts hidden and the page shows itself (`desktop.show`) once the Mac has
+//!   been left alone that long; it takes the mouse and the keyboard while it shows. `--window`
+//!   runs it in an ordinary window instead (development).
 //!
 //! The frame governor is demand-driven: the page asks for frames (`requestAnimationFrame`) only
 //! while something moves, and the loop sleeps in `WaitUntil` otherwise — an idle pet costs no
-//! frames and no wakeups. Occlusion stops rendering entirely.
+//! frames and no wakeups. Occlusion (and a hidden saver) stops rendering entirely.
 //!
 //! Usage (every example binary takes the same flags):
 //!   <app> [--resources <dir>] [--fps 30] [--size 700x500] [--dock] [--reset] [--data-dir <dir>]
+//!         [--scene <name>] [--stats-json <file>]
 //!   <app> --headless 560x520@2 --shot out.png [--test test.js] [--frames 8] [--timeout 120]
+//!   <app> --headless 1280x800@1.5 --test director.js --record out.mp4 [--record-fps 60]
+//!   saver: <app> [--idle <s>] [--window [1280x800]]
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -32,6 +44,15 @@ pub mod bridge;
 #[cfg(target_os = "macos")]
 mod mac;
 
+/// The kind of window an app lives in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowKind {
+    /// a desk pet: a transparent window the size of the pet, clicking through where nothing is drawn
+    Pet,
+    /// a screensaver: the whole main screen, at the screen-saver level, shown and hidden by the page
+    Saver,
+}
+
 /// What an example binary tells the host about itself.
 #[derive(Debug, Clone)]
 pub struct Spec {
@@ -42,9 +63,14 @@ pub struct Spec {
     /// the data directory's name under ~/Library/Application Support
     pub data_name: &'static str,
     pub version: &'static str,
-    /// default window size (logical px) and frame cap
+    /// default window size (logical px; a saver's `--window`) and frame cap
     pub size: (f64, f64),
     pub fps: f64,
+    pub window: WindowKind,
+}
+
+fn saver() -> bool {
+    spec().window == WindowKind::Saver
 }
 
 static SPEC: std::sync::OnceLock<Spec> = std::sync::OnceLock::new();
@@ -124,6 +150,13 @@ pub enum HostRequest {
     /// float above other windows (true) or sit at the normal window level
     OnTop(bool),
     Cursor(String),
+    /// show or hide the system pointer while it is over the window
+    CursorVisible(bool),
+    /// a saver: show the window and take the keyboard (true), or hide it and give the keyboard back
+    Show(bool),
+    /// a saver: every pixel is opaque from now on (true), so the window server need not blend the
+    /// desktop below; false: transparent again (fading back to the desktop)
+    Opaque(bool),
     /** start a fresh copy of the app and quit (the page asked to move house) */
     Relaunch,
 }
@@ -163,12 +196,20 @@ pub struct Opts {
     /** --record <out.mp4>: render offline on a virtual clock and pipe frames to ffmpeg (headless) */
     pub record: Option<String>,
     pub record_fps: f64,
+    /** a saver: --window [WxH] runs it in an ordinary window (development) */
+    pub window: Option<(f64, f64)>,
+    /** a saver: --idle <s> starts hidden; the page shows itself after <s> seconds without input */
+    pub idle: Option<f64>,
 }
 
 fn parse_opts(spec: &Spec) -> Opts {
     let args: Vec<String> = std::env::args().collect();
     let get = |k: &str| args.iter().position(|x| x == k).and_then(|i| args.get(i + 1)).cloned();
     let has = |k: &str| args.iter().any(|x| x == k);
+    let wh = |s: &str| -> Option<(f64, f64)> {
+        let (w, h) = s.split_once('x')?;
+        Some((w.parse().ok()?, h.parse().ok()?))
+    };
     let headless = get("--headless").map(|s| {
         let (wh, dpr) = s.split_once('@').unwrap_or((&s, "1"));
         let (w, h) = wh.split_once('x').unwrap_or(("560", "520"));
@@ -203,6 +244,8 @@ fn parse_opts(spec: &Spec) -> Opts {
         scene: get("--scene"),
         record: get("--record"),
         record_fps: get("--record-fps").and_then(|s| s.parse().ok()).unwrap_or(60.0),
+        window: has("--window").then(|| get("--window").and_then(|s| wh(&s)).unwrap_or(spec.size)),
+        idle: get("--idle").and_then(|s| s.parse().ok()),
     }
 }
 
@@ -394,6 +437,9 @@ impl Page {
         // AudioContext (Web Audio), fetch, WebSocket and the clipboard, as in a browser
         net::install(c, native);
         webgpu::install(c, native);
+        // ThreeRT.os: the OS's own assets (an app opts in with the "os" feature)
+        #[cfg(feature = "os")]
+        os::install(c, native);
         bridge::install(c, native, o);
         c.global().set(
             c,
@@ -464,11 +510,12 @@ fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
     let c = page.ctx();
     let start = Instant::now();
     let mut frames = 0u32;
-    let frame_ms = 1000.0 / o.fps.max(1.0);
     let mut next_frame = 0.0;
     let mut last_opaque = true;
     let mut encoder: Option<Encoder> = None;
     let step = 1000.0 / o.record_fps.max(1.0);
+    let mut fps = o.fps;
+    let mut stats = FrameStats::default();
     let code = loop {
         if let Some(code) = EXIT.with(|e| e.get()) {
             break code;
@@ -479,8 +526,10 @@ fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
         }
         let now = pump(c);
         for r in REQUESTS.with(|q| std::mem::take(&mut *q.borrow_mut())) {
-            if let HostRequest::Quit = r {
-                EXIT.with(|e| e.set(Some(0)));
+            match r {
+                HostRequest::Quit => EXIT.with(|e| e.set(Some(0))),
+                HostRequest::Fps(f) => fps = f.clamp(1.0, 240.0),
+                _ => {}
             }
         }
 
@@ -530,10 +579,16 @@ fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
         }
         if WANT_FRAME.with(|f| f.get()) && now >= next_frame {
             WANT_FRAME.with(|f| f.set(false));
-            next_frame = (next_frame + frame_ms).max(now);
+            next_frame = (next_frame + 1000.0 / fps.max(1.0)).max(now);
+            let t0 = Instant::now();
             webgpu::set_window_target(off.texture(), w as f64, h as f64);
             call_rt(c, "frame", now);
             let fr = webgpu::end_window_frame();
+            if fr.drew && o.stats.is_some() {
+                // the frame's full cost: until the GPU is done with it
+                webgpu::wait_idle();
+                stats.frame.push(t0.elapsed().as_secs_f32() * 1000.0);
+            }
             if fr.drew {
                 frames += 1;
                 last_opaque = fr.opaque;
@@ -565,6 +620,12 @@ fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
     };
     if let Some(enc) = encoder {
         enc.finish(frames);
+    }
+    if let Some(path) = &o.stats {
+        let mut s = stats.json(fps);
+        s["frames"] = frames.into();
+        s["headless"] = serde_json::json!({ "width": pw, "height": ph });
+        write_stats(path, Some(c), s);
     }
     rt::reset_page();
     drop(page);
@@ -613,6 +674,60 @@ impl Encoder {
     }
 }
 
+/// `--stats-json`: how the frames went. Windowed, `intervals_ms` are the gaps between the presents
+/// of frames the page asked for back to back (an animation: rests don't count), `frame_ms` the
+/// host's time for one frame (the page's frame callbacks, encoding and submitting, waiting for a
+/// drawable, presenting) and `acquire_ms` the drawable wait inside it (the display's
+/// back-pressure). Headless, `frame_ms` runs until the GPU has finished the frame: its full cost.
+#[derive(Default)]
+struct FrameStats {
+    intervals: Vec<f32>,
+    frame: Vec<f32>,
+    acquire: Vec<f32>,
+    last_present: Option<Instant>,
+    /// the last frame asked for the next one
+    continuous: bool,
+}
+
+impl FrameStats {
+    fn summary(v: &[f32]) -> serde_json::Value {
+        if v.is_empty() {
+            return serde_json::Value::Null;
+        }
+        let mut s = v.to_vec();
+        s.sort_by(|a, b| a.total_cmp(b));
+        let r = |x: f64| (x * 1000.0).round() / 1000.0;
+        let q = |p: f64| r(s[((s.len() - 1) as f64 * p).round() as usize] as f64);
+        let mean = s.iter().map(|&x| x as f64).sum::<f64>() / s.len() as f64;
+        serde_json::json!({ "n": s.len(), "mean": r(mean), "p50": q(0.5), "p90": q(0.9), "p99": q(0.99), "max": q(1.0) })
+    }
+
+    fn json(&self, fps: f64) -> serde_json::Value {
+        let budget = 1000.0 / fps.max(1.0);
+        serde_json::json!({
+            "fps_cap": fps,
+            "intervals_ms": Self::summary(&self.intervals),
+            // presents later than one and a half frame budgets: a frame the display showed twice
+            "missed": self.intervals.iter().filter(|&&i| i as f64 > budget * 1.5).count(),
+            "frame_ms": Self::summary(&self.frame),
+            "acquire_ms": Self::summary(&self.acquire),
+        })
+    }
+}
+
+/// The stats file: the host's numbers, plus whatever the page reports from `__desktop_stats()`
+/// (a JSON string) under "page".
+fn write_stats(path: &str, c: Option<Ctx>, mut s: serde_json::Value) {
+    if let Some(c) = c {
+        if let Some(v) = call_page(c, "__desktop_stats", &[]) {
+            if let Ok(p) = serde_json::from_str::<serde_json::Value>(&v.to_string(c)) {
+                s["page"] = p;
+            }
+        }
+    }
+    let _ = std::fs::write(path, serde_json::to_string_pretty(&s).unwrap_or_default());
+}
+
 // ------------------------------------------------------------------------------- windowed
 
 struct Win {
@@ -623,6 +738,10 @@ struct Win {
     occluded: bool,
     passthrough: bool,
     cursor: (f64, f64),
+    /// on screen: a pet from its first frame on, a saver while the page shows it
+    shown: bool,
+    /// a saver covering the screen (not its `--window`)
+    cover: bool,
 }
 
 struct App {
@@ -642,6 +761,9 @@ struct App {
     /// when to collect the page's loading garbage (file buffers, decoded data): JavaScriptCore
     /// collects as it allocates, and a resting page allocates nothing, so it would keep it all
     gc_at: Option<Instant>,
+    /// a saver waits hidden until the page shows it (`--idle`); everything else shows at once
+    want_shown: bool,
+    stats: FrameStats,
 }
 
 impl App {
@@ -651,6 +773,9 @@ impl App {
     }
 
     fn create(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
+        if saver() {
+            return self.create_saver(el);
+        }
         let saved = bridge::load_window_pos();
         let mut attrs = WindowAttributes::default()
             .with_title(spec().name)
@@ -723,12 +848,154 @@ impl App {
             occluded: false,
             passthrough: false,
             cursor: (-1.0, -1.0),
+            shown: false,
+            cover: false,
         });
+        self.boot_page(scale)
+    }
+
+    fn boot_page(&mut self, scale: f64) -> Result<(), String> {
         let (lw, lh) = self.logical();
         let page = Page::boot(&self.o, lw, lh, scale, None)?;
         self.page = Some(page);
         WANT_FRAME.with(|w| w.set(true));
         Ok(())
+    }
+
+    /// A saver: one borderless, transparent window over the main screen at the screen-saver level
+    /// (or, with `--window`, an ordinary window). It stays hidden until its first frame is drawn
+    /// and the page wants it shown.
+    fn create_saver(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
+        let cover = self.o.window.is_none();
+        let monitor = el.primary_monitor().or_else(|| el.available_monitors().next());
+        let (pos, size) = match (&monitor, cover) {
+            (Some(m), true) => {
+                let s = m.scale_factor();
+                (Some(m.position().to_logical::<f64>(s)), m.size().to_logical::<f64>(s))
+            }
+            _ => {
+                let (w, h) = self.o.window.unwrap_or(spec().size);
+                (None, LogicalSize::new(w, h))
+            }
+        };
+        let mut attrs = WindowAttributes::default()
+            .with_title(spec().name)
+            .with_inner_size(size)
+            .with_decorations(!cover)
+            .with_resizable(!cover)
+            .with_transparent(cover)
+            .with_visible(false);
+        if let Some(p) = pos {
+            attrs = attrs.with_position(LogicalPosition::new(p.x, p.y));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use winit::platform::macos::WindowAttributesExtMacOS;
+            attrs = attrs.with_has_shadow(!cover);
+        }
+        let window = Arc::new(el.create_window(attrs).map_err(|e| format!("window: {e}"))?);
+        #[cfg(target_os = "macos")]
+        if cover {
+            mac::cover_screen(&window);
+        }
+        let scale = window.scale_factor();
+        let size = window.inner_size();
+        let surface = webgpu::instance().create_surface(window.clone()).map_err(|e| format!("surface: {e}"))?;
+        let caps = surface.get_capabilities(webgpu::adapter());
+        // covering the screen: transparent until the page says it is opaque; a --window is opaque
+        let alpha_mode = if cover {
+            [wgpu::CompositeAlphaMode::PreMultiplied, wgpu::CompositeAlphaMode::PostMultiplied, wgpu::CompositeAlphaMode::Inherit]
+                .into_iter()
+                .find(|m| caps.alpha_modes.contains(m))
+                .unwrap_or(caps.alpha_modes[0])
+        } else {
+            wgpu::CompositeAlphaMode::Opaque
+        };
+        let format = if caps.formats.contains(&wgpu::TextureFormat::Bgra8Unorm) { wgpu::TextureFormat::Bgra8Unorm } else { caps.formats[0] };
+        let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
+            usage |= wgpu::TextureUsages::COPY_SRC;
+        }
+        let config = wgpu::SurfaceConfiguration {
+            usage,
+            format,
+            width: size.width.max(1),
+            height: size.height.max(1),
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode,
+            view_formats: vec![],
+        };
+        surface.configure(webgpu::device(), &config);
+        note_frame(&window);
+        self.win = Some(Win { window, surface, config, scale, occluded: false, passthrough: false, cursor: (-1.0, -1.0), shown: false, cover });
+        self.boot_page(scale)
+    }
+
+    /// A saver: show it (activating the app, so the keyboard comes here) or hide it (and hand the
+    /// keyboard back to the app that had it). The first show waits for a drawn frame.
+    fn set_shown(&mut self, on: bool) {
+        self.want_shown = on;
+        let Some(w) = self.win.as_mut() else { return };
+        if w.shown == on || (on && self.ttff.is_none()) {
+            return;
+        }
+        w.shown = on;
+        if on {
+            #[cfg(target_os = "macos")]
+            if w.cover {
+                mac::unhide_app();
+            }
+            w.window.set_visible(true);
+            #[cfg(target_os = "macos")]
+            if w.cover {
+                mac::cover_screen(&w.window);
+                mac::activate();
+            }
+            w.window.focus_window();
+            WANT_FRAME.with(|f| f.set(true));
+        } else {
+            w.window.set_cursor_visible(true);
+            w.window.set_visible(false);
+            // hiding the app hands the keyboard back to the app that was active before
+            #[cfg(target_os = "macos")]
+            if w.cover {
+                mac::hide_app();
+            }
+        }
+        if debug() {
+            say!("shown={on}");
+        }
+        if let Some(p) = &self.page {
+            let c = p.ctx();
+            input(c, "visibility", if on { 1.0 } else { 0.0 }, 0.0, 0.0, None);
+        }
+    }
+
+    /// A saver: opaque (the window server can skip what is below) or see-through again.
+    fn set_opaque(&mut self, on: bool) {
+        let Some(w) = self.win.as_mut() else { return };
+        if !w.cover {
+            return;
+        }
+        let caps = w.surface.get_capabilities(webgpu::adapter());
+        let mode = if on {
+            wgpu::CompositeAlphaMode::Opaque
+        } else {
+            [wgpu::CompositeAlphaMode::PreMultiplied, wgpu::CompositeAlphaMode::PostMultiplied]
+                .into_iter()
+                .find(|m| caps.alpha_modes.contains(m))
+                .unwrap_or(caps.alpha_modes[0])
+        };
+        if w.config.alpha_mode != mode {
+            w.config.alpha_mode = mode;
+            w.surface.configure(webgpu::device(), &w.config);
+            #[cfg(target_os = "macos")]
+            mac::set_window_opaque(&w.window, on);
+            if debug() {
+                say!("opaque={on}");
+            }
+        }
     }
 
     fn set_passthrough(&mut self, on: bool) {
@@ -789,7 +1056,18 @@ impl App {
                         });
                     }
                 }
-                HostRequest::Fps(f) => self.fps = f.clamp(1.0, 120.0),
+                HostRequest::CursorVisible(on) => {
+                    if let Some(w) = &self.win {
+                        w.window.set_cursor_visible(on);
+                    }
+                }
+                HostRequest::Show(on) => {
+                    if saver() {
+                        self.set_shown(on);
+                    }
+                }
+                HostRequest::Opaque(on) => self.set_opaque(on),
+                HostRequest::Fps(f) => self.fps = f.clamp(1.0, 240.0),
                 HostRequest::Focus => {
                     if let Some(w) = &self.win {
                         w.window.focus_window();
@@ -821,6 +1099,7 @@ impl App {
             return;
         }
         let Some(w) = self.win.as_mut() else { return };
+        let t0 = Instant::now();
         let frame = match w.surface.get_current_texture() {
             Ok(f) => f,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
@@ -834,6 +1113,7 @@ impl App {
                 return;
             }
         };
+        let acquired = t0.elapsed();
         let (lw, lh) = (w.config.width as f64 / w.scale, w.config.height as f64 / w.scale);
         webgpu::set_window_target(&frame.texture, lw, lh);
         call_rt(c, "frame", now);
@@ -848,14 +1128,34 @@ impl App {
             w.window.pre_present_notify();
             frame.present();
             self.frames += 1;
+            let done = Instant::now();
+            if self.o.stats.is_some() {
+                let st = &mut self.stats;
+                if let (true, Some(last)) = (st.continuous, st.last_present) {
+                    st.intervals.push((done - last).as_secs_f32() * 1000.0);
+                }
+                st.last_present = Some(done);
+                st.frame.push((done - t0).as_secs_f32() * 1000.0);
+                st.acquire.push(acquired.as_secs_f32() * 1000.0);
+            }
             if self.ttff.is_none() {
                 let t = self.started.elapsed().as_secs_f64() * 1000.0;
                 self.ttff = Some(t);
-                w.window.set_visible(true);
                 say!("first frame after {t:.0} ms");
                 self.gc_at = Some(Instant::now() + Duration::from_secs(3));
+                if saver() {
+                    // drawn hidden; shown now unless the page waits (--idle)
+                    if self.want_shown {
+                        self.set_shown(true);
+                    }
+                } else {
+                    w.window.set_visible(true);
+                    w.shown = true;
+                }
             }
         }
+        // did the page ask for the next frame while drawing this one (an animation)?
+        self.stats.continuous = WANT_FRAME.with(|f| f.get());
     }
 
     fn step(&mut self, el: &ActiveEventLoop) {
@@ -871,7 +1171,12 @@ impl App {
             el.exit();
             return;
         }
-        let occluded = self.win.as_ref().is_some_and(|w| w.occluded);
+        // covered, or a saver hidden (waiting for idle): no frames at all; the first frame is
+        // always drawn (hidden), so the window shows with a picture in it
+        let occluded = self.win.as_ref().is_none_or(|w| w.occluded || (saver() && !w.shown && self.ttff.is_some()));
+        if !occluded {
+            self.stats.continuous &= WANT_FRAME.with(|f| f.get());
+        }
         if WANT_FRAME.with(|f| f.get()) && !occluded && now >= self.next_frame {
             WANT_FRAME.with(|f| f.set(false));
             self.next_frame = (self.next_frame + 1000.0 / self.fps).max(now);
@@ -905,8 +1210,15 @@ impl App {
             call_page(page.ctx(), "__desktop_quit", &[]);
         }
         if let Some(path) = &self.o.stats {
-            let s = serde_json::json!({ "frames": self.frames, "ttff_ms": self.ttff, "uptime_s": self.started.elapsed().as_secs_f64() });
-            let _ = std::fs::write(path, s.to_string());
+            let mut s = self.stats.json(self.fps);
+            s["frames"] = self.frames.into();
+            s["ttff_ms"] = self.ttff.into();
+            s["uptime_s"] = self.started.elapsed().as_secs_f64().into();
+            s["skipped"] = self.skipped.into();
+            if let Some(w) = &self.win {
+                s["window"] = serde_json::json!({ "width": w.config.width, "height": w.config.height, "scale": w.scale });
+            }
+            write_stats(path, self.page.as_ref().map(|p| p.ctx()), s);
         }
         say!("exit {code}: {} frames in {:.1}s", self.frames, self.started.elapsed().as_secs_f64());
         rt::reset_page();
@@ -970,6 +1282,11 @@ impl ApplicationHandler<UserEvent> for App {
                 if let Some([x, y, _, _]) = window_frame() {
                     input(c, "moved", x, y, 0.0, None);
                 }
+            }
+            WindowEvent::CursorMoved { position, .. } if saver() => {
+                let (x, y) = (position.x / w.scale, position.y / w.scale);
+                w.cursor = (x, y);
+                input(c, "move", x, y, 0.0, None);
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let (x, y) = (position.x / w.scale, position.y / w.scale);
@@ -1109,9 +1426,12 @@ pub fn run(spec: Spec) -> ! {
     #[cfg(target_os = "macos")]
     {
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
-        builder.with_activation_policy(if o.dock { ActivationPolicy::Regular } else { ActivationPolicy::Accessory });
-        // a pet starts in the background: launching it (at login, say) leaves your app active
-        builder.with_activate_ignoring_other_apps(o.dock);
+        // a saver's --window behaves like any app; covering the screen it has no Dock icon
+        let regular = o.dock || (saver() && o.window.is_some());
+        builder.with_activation_policy(if regular { ActivationPolicy::Regular } else { ActivationPolicy::Accessory });
+        // a pet starts in the background: launching it (at login, say) leaves your app active; a
+        // saver activates itself when it shows
+        builder.with_activate_ignoring_other_apps(regular);
         builder.with_default_menu(false);
     }
     let el = builder.build().expect("event loop");
@@ -1120,6 +1440,7 @@ pub fn run(spec: Spec) -> ! {
         let _ = waker.lock().unwrap().send_event(UserEvent::Wake);
     });
     let fps = o.fps;
+    let want_shown = !saver() || o.idle.is_none();
     let mut app = App {
         o,
         win: None,
@@ -1134,6 +1455,8 @@ pub fn run(spec: Spec) -> ! {
         buttons_down: 0,
         skipped: 0,
         gc_at: None,
+        want_shown,
+        stats: FrameStats::default(),
     };
     if let Err(e) = el.run_app(&mut app) {
         say!("event loop: {e}");

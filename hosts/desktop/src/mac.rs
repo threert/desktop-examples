@@ -1,5 +1,5 @@
 //! macOS window glue: the pet window's Spaces behaviour, per-pixel click-through, and keeping the
-//! pet in the background.
+//! pet in the background; the saver's screen-covering window and its activation.
 //!
 //! Click-through: a window either takes the mouse or ignores it (`ignoresMouseEvents`), there is
 //! no per-pixel answer from AppKit. So the host flips it as the cursor moves: over a drawn pixel
@@ -89,4 +89,62 @@ pub fn cursor_position() -> Option<(f64, f64)> {
     let h = main.frame().size.height;
     let p = unsafe { objc2_app_kit::NSEvent::mouseLocation() };
     Some((p.x, h - p.y))
+}
+
+// ---------------------------------------------------------------------------------- saver
+
+/// `NSScreenSaverWindowLevel` (CGWindowLevelForKey(kCGScreenSaverWindowLevelKey))
+const SCREEN_SAVER_LEVEL: isize = 1000;
+
+/// A saver: lift the window to the screen-saver level (above the menu bar, the Dock and
+/// full-screen apps), on whatever Space is current, and give it the main screen's whole frame
+/// (borderless windows are not kept below the menu bar).
+pub fn cover_screen(window: &Window) {
+    let Some(w) = ns_window(window) else { return };
+    let Some(mtm) = objc2_foundation::MainThreadMarker::new() else { return };
+    unsafe {
+        w.setLevel(SCREEN_SAVER_LEVEL);
+        w.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::Stationary
+                | NSWindowCollectionBehavior::IgnoresCycle
+                | NSWindowCollectionBehavior::FullScreenAuxiliary,
+        );
+        w.setHasShadow(false);
+        if let Some(screen) = objc2_app_kit::NSScreen::mainScreen(mtm) {
+            w.setFrame_display(screen.frame(), true);
+        }
+    }
+}
+
+/// A saver's pixels are all opaque (true): the window server can skip what is below it.
+pub fn set_window_opaque(window: &Window, on: bool) {
+    let Some(w) = ns_window(window) else { return };
+    w.setOpaque(on);
+}
+
+fn app() -> Option<Retained<objc2_app_kit::NSApplication>> {
+    let mtm = objc2_foundation::MainThreadMarker::new()?;
+    Some(objc2_app_kit::NSApplication::sharedApplication(mtm))
+}
+
+/// Bring this (accessory) app to the front, so the saver gets the keyboard.
+pub fn activate() {
+    let Some(app) = app() else { return };
+    #[allow(deprecated)]
+    app.activateIgnoringOtherApps(true);
+}
+
+/// Hide the app: macOS activates the app that was in front before, which gets the keyboard back.
+pub fn hide_app() {
+    let Some(app) = app() else { return };
+    app.hide(None);
+}
+
+/// Undo `hide_app` before showing a window again (it activates nothing by itself).
+pub fn unhide_app() {
+    let Some(app) = app() else { return };
+    if unsafe { app.isHidden() } {
+        unsafe { app.unhideWithoutActivation() };
+    }
 }
