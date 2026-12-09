@@ -63,7 +63,10 @@ async function main() {
   // --full-frames: every frame a full render and no doze, as before the resting-frame work (to measure it)
   const fullFrames = (info.args ?? []).includes('--full-frames');
   device.fullFrames = fullFrames;
-  const pet = createPetScreen(device.renderer, { fullFrames });
+  // --doze-after <s>: rest sooner (a take that shows the pet left alone); the default is 20 s
+  const args = info.args ?? [], da = args.indexOf('--doze-after');
+  const dozeAfter = da >= 0 && Number.isFinite(Number(args[da + 1])) ? Number(args[da + 1]) : undefined;
+  const pet = createPetScreen(device.renderer, { fullFrames, dozeAfter });
   device.build(model, mats, pet);
 
   const g = globalThis as any;

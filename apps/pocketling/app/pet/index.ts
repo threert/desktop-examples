@@ -40,7 +40,11 @@ export const DOZE_AFTER_S = 20;
 /** ...and after two minutes it dozes deeper: breathing and the eyes every 24th frame, a fidget every
  *  3rd, a blink as its closed eye and then the open one (any touch: all 12 again) */
 export const DEEP_AFTER_S = 120;
-export interface PetOptions { fullFrames?: boolean }
+export interface PetOptions {
+  fullFrames?: boolean;
+  /** seconds alone before the doze (the deep one comes at 6x): --doze-after, for takes and tests */
+  dozeAfter?: number;
+}
 
 export const createPetScreen = (renderer: WebGPURenderer, opts: PetOptions = {}): DesktopPetScreen => {
   const care = new Care();
@@ -61,8 +65,9 @@ export const createPetScreen = (renderer: WebGPURenderer, opts: PetOptions = {})
   const clock = () => performance.now() / 1000;
   let lastTouch = clock();
   let frozenAt = 0;
-  const dozing = () => !opts.fullFrames && clock() - lastTouch > DOZE_AFTER_S;
-  const deep = () => !opts.fullFrames && clock() - lastTouch > DEEP_AFTER_S;
+  const dozeAfter = opts.dozeAfter ?? DOZE_AFTER_S, deepAfter = opts.dozeAfter !== undefined ? opts.dozeAfter * 6 : DEEP_AFTER_S;
+  const dozing = () => !opts.fullFrames && clock() - lastTouch > dozeAfter;
+  const deep = () => !opts.fullFrames && clock() - lastTouch > deepAfter;
   /** the frozen time counts as upstream counts time away (the care changes, the brain did not run) */
   const catchUp = () => {
     if (!frozenAt) return;

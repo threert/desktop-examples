@@ -248,6 +248,7 @@ export class PetView {
   }
 
   fill(renderer: WebGPURenderer, night: boolean) {
+    this.fullNext = true;
     const c = PALETTE.paper[night ? 2 : 0];
     (this.fillCol.value as Color).setRGB(srgbToLinear(c[0]), srgbToLinear(c[1]), srgbToLinear(c[2]));
     this.pass(renderer, () => {
@@ -262,6 +263,41 @@ export class PetView {
   private rawTried = false;
   /** --three-passes (tests): the node-material passes, to compare with */
   threePasses = false;
+
+  /** the next raw picture redraws everything (after a fill, the night's palette, a start) */
+  private fullNext = true;
+  private lastNight = -1;
+
+  /** where this picture can differ from a still scene (GL pixels x0, y0, x1, y1; null: anywhere):
+   *  the figures' own circles (the march looks for a figure only inside them), the creature's ground
+   *  shadow, the berry's and the ball's shadows, the hearts, the bubble and the dizzy stars */
+  private region(): number[] | null {
+    const u = this.u1 as Record<string, any>, w = this.u2 as Record<string, any>;
+    const night = u.uNight.value;
+    if (night !== this.lastNight) { this.lastNight = night; return null; }
+    if (u.uEgg.value.x > 0.5 || u.uShell.value.x > 0.5 || w.uBurst.value.w >= 0) return null;
+    const r = [Infinity, Infinity, -Infinity, -Infinity];
+    const box = (x0: number, y0: number, x1: number, y1: number) => { r[0] = Math.min(r[0], x0); r[1] = Math.min(r[1], y0); r[2] = Math.max(r[2], x1); r[3] = Math.max(r[3], y1); };
+    const circle = (x: number, y: number, rad: number) => box(x - rad, y - rad, x + rad, y + rad);
+    const n = [u.uNear0, u.uNear1, u.uNear2, u.uNear4].map((v) => v.value as Vector4);
+    circle(n[0].x, n[0].y, n[0].z);
+    // the berry's and the ball's shadows lie a little beside and below them
+    if (n[1].z > 0) circle(n[1].x, n[1].y, n[1].z * 1.6);
+    if (n[2].z > 0) circle(n[2].x, n[2].y, n[2].z * 1.6);
+    if (n[3].z > 0) circle(n[3].x, n[3].y, n[3].z);
+    const sh = u.uShadow.value as Vector4;
+    for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const x = sh.x + dx * sh.z, z = sh.y + dz * sh.w;
+      project(this.tmp.set(x, groundY(x, z), z), this.pr);
+      circle(this.pr.x, this.pr.y, 3);
+    }
+    for (const h of [w.uHeart0, w.uHeart1, w.uHeart2].map((v) => v.value as Vector4)) if (h.w > 0.5) circle(h.x, h.y, h.z * 1.7 + 3);
+    const b = w.uBubble.value as Vector4;
+    if (b.z > 0.5) circle(b.x, b.y, b.z * 1.3 + 4);
+    const dz = w.uDizzy.value as Vector4;
+    if (dz.w > 0) circle(dz.x, dz.y, dz.z + 12);
+    return [r[0] - 3, r[1] - 3, r[2] + 3, r[3] + 3];
+  }
 
   private pack(out: Float32Array, fields: readonly string[], u: Record<string, U>) {
     let o = 0;
@@ -283,7 +319,9 @@ export class PetView {
     if (this.raw && !this.threePasses) {
       this.pack(this.raw.marchData, MARCH_FIELDS, this.u1);
       this.pack(this.raw.compData, COMP_FIELDS, this.u2);
-      this.raw.draw();
+      const region = this.fullNext ? null : this.region();
+      this.fullNext = false;
+      this.raw.draw(region);
       this.drawn = true;
       return;
     }

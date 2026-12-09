@@ -20,6 +20,8 @@ const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] :
 const light = opt("--light", "on"), mood = opt("--mood", "content");
 const warm = Number(opt("--warm", "45")), win = Number(opt("--window", "30")), size = opt("--size", "360x372@2");
 const windowed = args.includes("--windowed");
+// --resources: another build's page (e.g. main's out/pocketling, for a before/after on one host binary)
+const resources = opt("--resources", join(root, "out", "pocketling"));
 const bin = join(root, "target", "release", "pocketling");
 if (!existsSync(bin)) { console.error("build first: node build.mjs pocketling --app --release"); process.exit(1); }
 
@@ -40,7 +42,7 @@ if (windowed) {
   try { mkdirSync(LOCK); } catch { console.error(`${LOCK} is held by another windowed run`); process.exit(2); }
 }
 const hostArgs = windowed ? [] : ["--headless", size];
-const child = spawn(bin, [...extra, ...hostArgs, "--resources", join(root, "out", "pocketling"), "--data-dir", dir, "--test", join(dir, "rest.js"), "--stats-json", stats, "--timeout", String(warm + win + 60)], { stdio: ["ignore", "ignore", "pipe"] });
+const child = spawn(bin, [...extra, ...hostArgs, "--resources", resources, "--data-dir", dir, "--test", join(dir, "rest.js"), "--stats-json", stats, "--timeout", String(warm + win + 60)], { stdio: ["ignore", "ignore", "pipe"] });
 let log = "";
 child.stderr.on("data", (d) => { log += d; });
 const cpu = () => {
@@ -63,6 +65,6 @@ await new Promise((r) => child.on("exit", r));
 if (windowed) rmSync(LOCK, { recursive: true, force: true });
 const s = existsSync(stats) ? JSON.parse(readFileSync(stats, "utf8")) : {};
 const pct = windowed ? topPct : (100 * (c1 - c0)) / ((t1 - t0) / 1000);
-console.log(JSON.stringify({ windowed, light, mood, size: windowed ? 'window' : size, fullFrames: extra.length > 0, warm_s: warm, window_s: win, cpu_percent_of_a_core: +pct.toFixed(2), host: { frames: s.frame_ms?.n ?? null, frame_ms: s.frame_ms ?? null }, page: s.page ?? pageStats() }, null, 1));
+console.log(JSON.stringify({ windowed, resources, light, mood, size: windowed ? 'window' : size, fullFrames: extra.length > 0, warm_s: warm, window_s: win, cpu_percent_of_a_core: +pct.toFixed(2), host: { frames: s.frame_ms?.n ?? null, frame_ms: s.frame_ms ?? null }, page: s.page ?? pageStats() }, null, 1));
 if (/error|panic/i.test(log)) console.error(log.slice(-2000));
 rmSync(dir, { recursive: true, force: true });

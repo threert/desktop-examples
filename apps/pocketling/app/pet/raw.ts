@@ -120,21 +120,43 @@ export class RawPasses {
     }
   }
 
-  /** the picture from the uniforms in marchData / compData: march, ink, mip levels; one submit */
-  draw() {
+  /** where the last picture changed (GL pixels: x0, y0, x1, y1); null: everywhere */
+  private prev: number[] | null = null;
+  /** pixels marched, for tests and the stats */
+  marched = 0;
+
+  /** the picture from the uniforms in marchData / compData: march, ink, mip levels; one submit.
+   *  `region` (GL pixels x0, y0, x1, y1, the y axis up): where anything moves in this picture; the
+   *  passes only redraw it and where things were in the last one, the rest stays (null: all of it) */
+  draw(region: number[] | null = null) {
     const d = this.device;
     d.queue.writeBuffer(this.marchBuf, 0, this.marchData);
     d.queue.writeBuffer(this.compBuf, 0, this.compData);
     const enc = d.createCommandEncoder();
-    const run = (views: GPUTextureView[], pipeline: GPURenderPipeline, bind: GPUBindGroup) => {
-      const pass = enc.beginRenderPass({ colorAttachments: views.map((view) => ({ view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] })) });
+    const prev = this.prev;
+    this.prev = region;
+    // the inking reads its neighbours' ids and distances: the march covers one more pixel around
+    let ink: number[] | null = region && prev ? [Math.min(region[0], prev[0]) - 2, Math.min(region[1], prev[1]) - 2, Math.max(region[2], prev[2]) + 2, Math.max(region[3], prev[3]) + 2] : null;
+    if (ink && (ink[2] - ink[0]) * (ink[3] - ink[1]) > RES * RES * 0.6) ink = null;
+    const rect = (r: number[] | null, grow: number): [number, number, number, number] => {
+      if (!r) return [0, 0, RES, RES];
+      const x0 = Math.max(0, Math.floor(r[0] - grow)), x1 = Math.min(RES, Math.ceil(r[2] + grow));
+      const y0 = Math.max(0, Math.floor(r[1] - grow)), y1 = Math.min(RES, Math.ceil(r[3] + grow));
+      // WebGPU's framebuffer rows run down
+      return [x0, RES - y1, Math.max(0, x1 - x0), Math.max(0, y1 - y0)];
+    };
+    const run = (views: GPUTextureView[], pipeline: GPURenderPipeline, bind: GPUBindGroup, sc?: [number, number, number, number]) => {
+      const pass = enc.beginRenderPass({ colorAttachments: views.map((view) => ({ view, loadOp: 'load', storeOp: 'store' })) });
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, bind);
-      pass.draw(3);
+      if (sc) pass.setScissorRect(sc[0], sc[1], sc[2], sc[3]);
+      if (!sc || (sc[2] > 0 && sc[3] > 0)) pass.draw(3);
       pass.end();
     };
-    run(this.gbufViews, this.marchPipe, this.marchBind);
-    run([this.levelViews[0]], this.compPipe, this.compBind);
+    const m = rect(ink, 1), c = rect(ink, 0);
+    this.marched += m[2] * m[3];
+    run(this.gbufViews, this.marchPipe, this.marchBind, m);
+    run([this.levelViews[0]], this.compPipe, this.compBind, c);
     for (let l = 1; l < this.levelViews.length; l++) run([this.levelViews[l]], this.mipPipe, this.mipBinds[l - 1]);
     d.queue.submit([enc.finish()]);
   }
