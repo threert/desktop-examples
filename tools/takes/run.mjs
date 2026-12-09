@@ -210,7 +210,7 @@ const capApp = opt("--capture-app", "/Users/evan/code/3rt/launch-mv/tools/captur
 function capOnce(out, ...a) {
   const log = out.replace(/\.[a-z]+$/, "") + ".log";
   rmSync(log, { force: true });
-  spawnSync("open", ["-W", "-n", capApp, "--args", "--out", out, ...a]);
+  spawnSync("open", a.includes("--front") ? ["-W", "-n", capApp, "--args", "--out", out, ...a] : ["-g", "-W", "-n", capApp, "--args", "--out", out, ...a]);
   return existsSync(log) ? readFileSync(log, "utf8") : "";
 }
 /** bring an app to the front; returns the one that was in front */
@@ -247,7 +247,8 @@ function launch(run, take, logDir, extra) {
   if (res !== join(rootOf(run.app), "out", run.app)) a.push("--resources", res);
   // through LaunchServices, so the app is the app (its bundle id: what the capture keeps)
   // (two files: one file opened twice would have the streams overwrite each other)
-  const child = spawn("open", ["-n", "-W", app(run.app), "--stdout", outStd, "--stderr", out, "--args", "--data-dir", data, ...a], { stdio: "ignore" });
+  // -g: Finder keeps the front (and the menu bar its menus); a saver takes it itself when it covers the screen
+  const child = spawn("open", ["-g", "-n", "-W", app(run.app), "--stdout", outStd, "--stderr", out, "--args", "--data-dir", data, ...a], { stdio: "ignore" });
   return { child, log: out, res };
 }
 const readLog = (p) => (p && existsSync(p) ? readFileSync(p, "utf8") : "");
@@ -264,6 +265,8 @@ async function live(take) {
   const idle0 = hidIdle();
   if (idle0 < 60) return { take, ok: false, why: `user active (idle ${idle0.toFixed(0)} s)` };
   if (!lock()) return { take, ok: false, why: `${LOCK} is held` };
+  // Mission Control open (the Dock's full-screen window at level 18): not the desktop; leave it be
+  if (capture && /layer +18 +\S+ +com\.apple\.dock .* on /.test(capOnce("/tmp/threert-takes/mc.mov", "--list"))) { unlock(); return { take, ok: false, why: "Mission Control is open" }; }
   const procs = [];
   let why = null, before = "", readyAt = 0, epoch = null;
   const base = join(takesDir, take);
@@ -277,7 +280,8 @@ async function live(take) {
         console.log(`  ${capOnce(join("/tmp/threert-takes", "still.mov"), "--still", join(run.resources, "desktop-still.png")).match(/still .*/)?.[0] ?? "no still"}`);
       }
       for (const ext of [".ready", ".json", ".stop"]) rmSync(base + ext, { force: true });
-      spawnSync("open", ["-n", capApp, "--args", "--take", take, "--takes", takesDir, "--seconds", String(t.seconds + 20), ...(t.extra ? ["--extra", t.extra] : [])]);
+      // -g: launched without taking the front (the menu bar shows the front app's menus)
+      spawnSync("open", ["-g", "-n", capApp, "--args", "--take", take, "--takes", takesDir, "--seconds", String(t.seconds + 20), ...(t.extra ? ["--extra", t.extra] : [])]);
       for (let i = 0; i < 100 && !existsSync(base + ".ready"); i++) await sleep(100);
       if (!existsSync(base + ".ready")) throw new Error("the capture did not start (Screen Recording granted?)");
       await sleep(50);
