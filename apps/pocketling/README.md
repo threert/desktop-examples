@@ -63,8 +63,9 @@ TypeScript with storage and input mapped to the desktop.
   along with those frames. While the toy rests the last bloom is reused (only the creature's
   picture changed, and it never reaches the bloom threshold). It does not step its quality down by
   itself (a Mac has the headroom).
-- **Silent.** Upstream's only sound is the rubber keys' tick (Web Audio); the desktop host has no
-  audio output yet.
+- **Sound.** The rubber keys tick as upstream's do: its Web Audio code (`app/device/sound.ts`) runs
+  unchanged on the runtime's AudioContext, which the desktop host provides to every app. Headless runs
+  (tests, recordings) are silent.
 - Rendering is three's WebGPU physical model, which differs slightly from WebGL's (multi-scatter
   energy, clear coat layering); the materials' own code is the same.
 

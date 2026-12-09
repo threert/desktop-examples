@@ -49,6 +49,7 @@ async function main() {
   }
   // on the desk the pet is drawn at 2x the desk's scale, for the recording's close-ups
   const device = new Device(canvas, port, W, H, desk ? dpr * 2 : dpr);
+  device.sound.enabled = !info.headless;
   const buf = desktop.readBinary('pocketling.glb');
   if (!buf) throw new Error('pocketling.glb is not in the resources');
   const { model, mats } = await device.load(buf);

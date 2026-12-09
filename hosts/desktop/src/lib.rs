@@ -386,6 +386,8 @@ impl Page {
         native.set(c, "sys", sys);
         install_sys(c, sys);
         canvas2d::install(c, native);
+        // AudioContext (Web Audio), fetch, WebSocket and the clipboard, as in a browser
+        net::install(c, native);
         webgpu::install(c, native);
         bridge::install(c, native, o);
         c.global().set(

@@ -13,6 +13,8 @@ agent = []
 jsc = { package = "threert-jsc", path = "../../vendor/ThreeRT/runtime/crates/jsc" }
 rt = { package = "threert-rt", path = "../../vendor/ThreeRT/runtime/crates/rt" }
 canvas2d = { package = "threert-canvas2d", path = "../../vendor/ThreeRT/runtime/crates/canvas2d" }
+# Web Audio (AudioContext and its nodes, on the default output device), fetch, WebSocket, clipboard
+net = { package = "threert-net", path = "../../vendor/ThreeRT/runtime/crates/net" }
 threert-webgpu = { path = "../../vendor/ThreeRT/webgpu" }
 wgpu = "25"
 winit = "0.30"
