@@ -148,3 +148,15 @@ pub fn unhide_app() {
         unsafe { app.unhideWithoutActivation() };
     }
 }
+
+/// The main screen (the one with the menu bar): its frame and visible frame (no menu bar, no
+/// Dock) in logical points with a top-left origin, as winit places windows, and its scale.
+pub fn screen_info() -> Option<([f64; 4], [f64; 4], f64)> {
+    let mtm = objc2_foundation::MainThreadMarker::new()?;
+    let screens = objc2_app_kit::NSScreen::screens(mtm);
+    let main = unsafe { screens.firstObject() }?;
+    let (f, v) = (main.frame(), main.visibleFrame());
+    let h = f.size.height;
+    let flip = |r: objc2_foundation::NSRect| [r.origin.x, h - r.origin.y - r.size.height, r.size.width, r.size.height];
+    Some((flip(f), flip(v), main.backingScaleFactor()))
+}

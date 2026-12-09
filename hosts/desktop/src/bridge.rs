@@ -3,7 +3,7 @@
 //! Every app gets: `info`, its config and window position in its data directory
 //! (`~/Library/Application Support/<Spec::data_name>`, or `--data-dir`), `readBinary` for files
 //! shipped in its resources, and the window calls (hit test, drag + held buttons, fps, frame, on-top, cursor,
-//! quit). A saver also has `show`, `setOpaque` and `setCursorVisible`.
+//! the screen, quit). A saver also has `show`, `setOpaque` and `setCursorVisible`.
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -136,6 +136,13 @@ pub fn install(c: Ctx, native: Value, o: &Opts) {
     def("cursor", c.function(|c, _, _| {
         // the pointer on screen, logical points, top-left origin: [x, y]
         Ok(crate::cursor_position().map(|(x, y)| c.json(&serde_json::json!([x, y]).to_string())).unwrap_or(c.null()))
+    }));
+    def("screen", c.function(|c, _, _| {
+        // the main screen: { frame: [x, y, w, h], visible: [x, y, w, h], scale } in logical points,
+        // top-left origin (visible = without the menu bar and the Dock); null headless
+        Ok(crate::screen_info()
+            .map(|(f, v, s)| c.json(&serde_json::json!({ "frame": f, "visible": v, "scale": s }).to_string()))
+            .unwrap_or(c.null()))
     }));
     def("mouseButtons", c.function(|c, _, _| {
         // held buttons (bit 0 = left): after dragWindow() this is how the page sees the drop

@@ -3,6 +3,7 @@
 // way — a transparent frameless always-on-top BrowserWindow, sync IPC for the host bridge,
 // setIgnoreMouseEvents({forward}) for click-through.
 //   electron apps/helmet-three/targets/electron [--data-dir DIR] [--bench idle|spin] [--shot out.png]
+//                                               [--size WxH] [--at x,y]   (the window, as the native host takes them)
 const { app, BrowserWindow, ipcMain, screen } = require("electron");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -13,7 +14,8 @@ const root = path.join(__dirname, "..", "..", "..", "..");
 const res = path.join(root, "out", "helmet-three");
 const dataDir = arg("--data-dir") || path.join(app.getPath("appData"), "ThreeRT Helmet three.js (Electron)");
 fs.mkdirSync(dataDir, { recursive: true });
-const W = 360, H = 360;
+const [W, H] = (arg("--size") ?? "360x360").split("x").map(Number);
+const at = arg("--at")?.split(",").map(Number) ?? null;
 let win = null;
 
 // the bridge (sync IPC, like the native host's direct calls)
@@ -39,7 +41,7 @@ app.whenReady().then(() => {
   // the measured configuration), --shot then saves the first painted frame after the app's first
   const offscreen = process.argv.includes("--offscreen");
   win = new BrowserWindow({
-    width: W, height: H, x: wa.x + wa.width - W - 24, y: wa.y + wa.height - H - 90,
+    width: W, height: H, x: at ? at[0] : wa.x + wa.width - W - 24, y: at ? at[1] : wa.y + wa.height - H - 90,
     transparent: true, frame: false, hasShadow: false, resizable: false, alwaysOnTop: true, show: false,
     backgroundColor: "#00000000", skipTaskbar: true,
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: false, nodeIntegration: false, sandbox: false, backgroundThrottling: true, offscreen },
