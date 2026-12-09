@@ -15,6 +15,7 @@ consoles and handhelds, and for both of its kinds of rendering: raster on WebGPU
 | [Icon Remix](apps/iconremix/README.md) | screensaver | webgpu · three.js | desktop (macOS) | an interactive screensaver made of the apps on your Mac |
 | [Pocketling](apps/pocketling/README.md) | desk pet | webgpu · three.js | desktop (macOS) | Kevin Ngo's keychain toy with a little monster on its screen ([upstream](https://github.com/kevintngo/pocketling), MIT) |
 | [Lamella](apps/lamella/README.md) | screensaver | webgpu · three.js | desktop (macOS) | a soap film across your screen: thin-film interference on a live fluid, 120 Hz |
+| [Arrive](apps/arrive/README.md) | overlay | webgpu · three.js | desktop (macOS) | ThreeRT arriving: a ray bounces off the screen's edges three times, the logo's light path, and becomes the mark (the launch film's opening) |
 
 ### Desk pets
 
@@ -126,10 +127,10 @@ form factors it suits; a host adapts input (gamepad, touch) and screen to them.
 
 | Field | |
 |---|---|
-| `kind` | `pet`, `screensaver`, `app` (an offline path-traced renderer, say), `game`, `tool` |
+| `kind` | `pet`, `screensaver`, `overlay`, `app` (an offline path-traced renderer, say), `game`, `tool` |
 | `renderer` | a ThreeRT renderer id, as in `ThreeRT.capabilities`: `webgpu` (raster on the native WebGPU runtime), `path` (path tracing), `rsx` / `gxm` / `pica` (consoles) |
 | `engine` | what the page draws with: `three`, `lite`, ThreeRT's scene DSL |
-| `targets.<target>` | per platform: `platforms`, the host's window kind (`pet`, `saver`, `window`, `fullscreen`), `bundleId`, and when needed `entitlements`, `plist` keys, native `helpers` (paths inside `targets/<target>/`) |
+| `targets.<target>` | per platform: `platforms`, the host's window kind (`pet`, `saver`, `overlay`, `window`, `fullscreen`), `bundleId`, and when needed `entitlements`, `plist` keys, native `helpers` (paths inside `targets/<target>/`) |
 | `formFactors` | `desktop`, `phone`, `tablet`, `handheld`, `tv` |
 | `assets`, `skipAssets` | another folder's assets, and what to leave out of them (helmet-three uses the helmet's) |
 

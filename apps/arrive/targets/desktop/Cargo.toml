@@ -1,0 +1,9 @@
+[package]
+name = "arrive"
+description = "Arrive: ThreeRT's light arriving on the desktop (three bounces into the mark), a click-through overlay on the shared desktop host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+threert-desktop = { workspace = true }
