@@ -2,7 +2,7 @@
 // recorded by a screen capture), or rehearsed headless into a silent preview video.
 //   node tools/takes/run.mjs <take ...|all> --rehearse        headless, out/takes/<take>.mp4
 //   node tools/takes/run.mjs <take ...> --live [--capture [--capture-app <ThreeRT Capture.app>] [--takes <dir>]] [--wait <hours>]
-//                                              [--saver-app <Lamella.app>]   (T1, until the saver is merged)
+//                                              [--saver-app <Lamella.app>]   (T1 from another build)
 // A take's director is apps/<app>/tests/takes/<name>.js with tools/takes/hand.js in front of it;
 // the app runs it as its --test script. Nothing synthesizes OS input: the director plays the page
 // through its own input hooks (see hand.js). Live runs only while the screen is unlocked and the
@@ -29,8 +29,8 @@ const hatched = () => ({ "pocketling.pet.v1": { food: 0.45, joy: 0.62, energy: 0
 // ones end themselves, this bounds the capture). `rehearse` is the headless
 // size for the preview; pets render their own window, Icon Remix the whole screen.
 const TAKES = {
-  // the shader saver's own 35 s take (its --scene launch plays and quits by itself); built from the
-  // saver's branch (feat/saver) until it is merged: --saver-app <Lamella.app>
+  // Lamella's own 35 s take (its --scene launch plays and quits by itself); --saver-app <Lamella.app>
+  // records another build of it
   "t1-saver": { seconds: 38, runs: [{ app: "lamella", scene: true, args: ["--scene", "launch"] }] },
   "t2-drift": { seconds: 24, runs: [{ app: "iconremix", director: "drift", args: ["--idle", "1", "--no-capture"], rehearse: "1512x982@1" }] },
   "t3-knock": { seconds: 36, runs: [{ app: "iconremix", director: "knock", args: ["--mode", "knock", "--no-capture"], rehearse: "1512x982@1" }] },
