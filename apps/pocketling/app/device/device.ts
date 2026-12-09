@@ -268,7 +268,7 @@ export class Device {
       pet.motion(this.rig.out.roll, this.rig.out.pitch, this.rig.spin);
       // the creature's own clock is real time (a dozing pet ticks a few times a second; the toy's
       // springs above take at most 0.1 s a step, the creature and its care the whole gap)
-      if (pet.update(Math.min(2.5, Math.max(0, gap / 1000)))) this.dirty = true;
+      if (pet.update(Math.min(3.5, Math.max(0, gap / 1000)))) this.dirty = true;
       this.lcd.setBacklight(pet.backlight);
     }
     if (this.stepKeys(dt)) moving = true;

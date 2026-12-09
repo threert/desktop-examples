@@ -37,8 +37,8 @@ export interface DesktopPetScreen extends PetScreen {
  *  every 6th while it only breathes, every 2nd while it moves or its eyes travel, each of a blink's 3
  *  frames, and the host is only woken for those. */
 export const DOZE_AFTER_S = 20;
-/** ...and after two minutes it dozes deeper: breathing and the eyes every 24th frame, a fidget every
- *  3rd, a blink as its closed eye and then the open one (any touch: all 12 again) */
+/** ...and after two minutes it dozes deeper: breathing and the eyes every 36th frame, a fidget every
+ *  4th, a blink as its closed eye and then the open one (any touch: all 12 again) */
 export const DEEP_AFTER_S = 120;
 export interface PetOptions {
   fullFrames?: boolean;
@@ -147,7 +147,7 @@ export const createPetScreen = (renderer: WebGPURenderer, opts: PetOptions = {})
       else {
         const acting = !!b.act || !!b.egg;
         const eyes = !dp && Math.abs(b.gx - b.gtx) + Math.abs(b.gy - b.gty) > 0.03;
-        const stride = dp ? (acting ? 3 : 24) : (acting || eyes ? 2 : 6);
+        const stride = dp ? (acting ? 4 : 36) : (acting || eyes ? 2 : 6);
         // wake on the frame a fidget begins and on a blink's (deep: its closed eye, the frame after)
         n = Math.min(stride, b.nextBlink - b.frame + (dp ? 1 : 0), acting ? stride : b.nextIdle, dp ? stride : b.nextLook - b.frame);
       }
@@ -161,8 +161,8 @@ export const createPetScreen = (renderer: WebGPURenderer, opts: PetOptions = {})
 
     update(dt: number): boolean {
       if (frozenAt) return false;
-      // (a deep doze's tick covers up to 2 s of the creature's frames)
-      dt = clamp(fin(dt), 0, 2.5);
+      // (a deep doze's tick covers up to 3 s of the creature's frames)
+      dt = clamp(fin(dt), 0, 3.5);
       if (!brain.egg) care.advance(dt / 3600);
       saveT += dt;
       if (saveT > 10) { saveT = 0; save(); }
@@ -180,8 +180,8 @@ export const createPetScreen = (renderer: WebGPURenderer, opts: PetOptions = {})
       dirty = false;
       let n = 0;
       const dz = dozing();
-      // dozing, a tick covers up to 24 frames: every one of them runs (none is skipped)
-      while (brain.frame < target && n < (dz ? 30 : 3)) { brain.step(); n++; }
+      // dozing, a tick covers up to 36 frames: every one of them runs (none is skipped)
+      while (brain.frame < target && n < (dz ? 40 : 3)) { brain.step(); n++; }
       brain.frame = Math.max(brain.frame, target);
       sinceStep = 0;
       const drew = drawNow();
