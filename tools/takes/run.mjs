@@ -2,6 +2,7 @@
 // recorded by a screen capture), or rehearsed headless into a silent preview video.
 //   node tools/takes/run.mjs <take ...|all> --rehearse        headless, out/takes/<take>.mp4
 //   node tools/takes/run.mjs <take ...> --live [--capture [--capture-app <ThreeRT Capture.app>] [--takes <dir>]] [--wait <hours>]
+//                                              [--saver-app <Lamella.app>]   (T1, until the saver is merged)
 // A take's director is apps/<app>/tests/takes/<name>.js with tools/takes/hand.js in front of it;
 // the app runs it as its --test script. Nothing synthesizes OS input: the director plays the page
 // through its own input hooks (see hand.js). Live runs only while the screen is unlocked and the
@@ -14,11 +15,11 @@ import { join, resolve } from "node:path";
 const root = resolve(import.meta.dirname, "..", "..");
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
-const names = args.filter((a, i) => !a.startsWith("--") && !args[i - 1]?.match(/^--(capture-app|takes|out|wait)$/));
+const names = args.filter((a, i) => !a.startsWith("--") && !args[i - 1]?.match(/^--(capture-app|saver-app|takes|out|wait)$/));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const MANIFEST = (id) => JSON.parse(readFileSync(join(root, "apps", id, "app.json"), "utf8"));
-const app = (id) => join(root, "out", `${MANIFEST(id).name}.app`);
+const app = (id) => (id === "lamella" && opt("--saver-app")) || join(root, "out", `${MANIFEST(id).name}.app`);
 const bin = (id) => join(app(id), "Contents", "MacOS", id);
 
 /** Pocketling, already hatched and a little hungry (so feeding reads), lights on */
@@ -28,6 +29,9 @@ const hatched = () => ({ "pocketling.pet.v1": { food: 0.45, joy: 0.62, energy: 0
 // ones end themselves, this bounds the capture). `rehearse` is the headless
 // size for the preview; pets render their own window, Icon Remix the whole screen.
 const TAKES = {
+  // the shader saver's own 35 s take (its --scene launch plays and quits by itself); built from the
+  // saver's branch (feat/saver) until it is merged: --saver-app <Lamella.app>
+  "t1-saver": { seconds: 38, runs: [{ app: "lamella", scene: true, args: ["--scene", "launch"] }] },
   "t2-drift": { seconds: 24, runs: [{ app: "iconremix", director: "drift", args: ["--idle", "1", "--no-capture"], rehearse: "1512x982@1" }] },
   "t3-knock": { seconds: 36, runs: [{ app: "iconremix", director: "knock", args: ["--mode", "knock", "--no-capture"], rehearse: "1512x982@1" }] },
   "t4-hop": { seconds: 76, runs: [{ app: "iconremix", director: "hop", args: ["--mode", "hop", "--no-capture"], rehearse: "1512x982@1" }] },
@@ -141,7 +145,7 @@ function launch(run, take, logDir) {
   }
   const a = run.native
     ? ["--bench", "spin", "--size", `${T9.size}x${T9.size}`, "--at", `${Math.round(1512 / 2 - T9.gap / 2 - T9.size)},${T9.y}`]
-    : ["--test", director(run, take), ...(run.args ?? [])];
+    : run.scene ? [...run.args] : ["--test", director(run, take), ...(run.args ?? [])];
   // through LaunchServices, so the app is the app (its bundle id: what the capture keeps)
   // (two files: one file opened twice would have the streams overwrite each other)
   const child = spawn("open", ["-n", "-W", app(run.app), "--stdout", outStd, "--stderr", out, "--args", "--data-dir", data, ...a], { stdio: "ignore" });
@@ -187,7 +191,7 @@ async function live(take) {
     for (const p of procs) {
       if (p.child.exitCode !== null) continue;
       if (p.run.electron) p.child.kill("SIGTERM");
-      else spawnSync("pkill", ["-TERM", "-f", p.run.native ? `${p.run.app} --data-dir /tmp/threert-takes/data/${take}-` : `/tmp/threert-takes/${take}-${p.run.app}-`]);
+      else spawnSync("pkill", ["-TERM", "-f", p.run.native || p.run.scene ? `${p.run.app} --data-dir /tmp/threert-takes/data/${take}-` : `/tmp/threert-takes/${take}-${p.run.app}-`]);
     }
     for (let i = 0; i < 40 && procs.some((p) => p.child.exitCode === null); i++) await sleep(100);
     if (capture) {
