@@ -30,6 +30,12 @@ const IDLE_BACK_TO_DRIFT = 60; // s without input in a game → back to Drift
 const CURSOR_HIDE = 2.5;       // s without mouse movement → hide the pointer (screensaver only)
 const BAR_HIDE = 3.5;          // s after it was last wanted → the bar fades
 
+/** bytes of a PNG as something createImageBitmap takes (the native runtime has no Blob) */
+function pngBlob(buf: ArrayBuffer): Blob {
+  const bytes = new Uint8Array(buf);
+  return (typeof Blob === "function" ? new Blob([bytes], { type: "image/png" }) : { type: "image/png", size: bytes.length, arrayBuffer: () => Promise.resolve(bytes.slice().buffer) }) as Blob;
+}
+
 function stopLoop(renderer: THREE.WebGPURenderer) {
   // three r187's render() (re)starts its own rAF loop: stop it, frames are ours to ask for
   (renderer as unknown as { _animation?: { stop(): void } })._animation?.stop();
@@ -47,8 +53,13 @@ async function main() {
   await renderer.init();
 
   // the screen as it is, before this app draws anything over it (only if Screen Recording is
-  // already allowed; never asks): the opening dissolves out of it
-  const screenStill = !info.noCapture && os.captureAccess({ prompt: false }) ? await os.capture(0, { maxSize: 3840 }).catch(() => null) : null;
+  // already allowed; never asks): the opening dissolves out of it. A recording can bring that
+  // picture along instead (desktop-still.png in the resources: the desktop as its own screen
+  // capture saw it), with --no-capture keeping the app from looking at the screen at all.
+  const given = desktop.readBinary("desktop-still.png");
+  const screenStill = given
+    ? await createImageBitmap(pngBlob(given)).catch(() => null)
+    : !info.noCapture && os.captureAccess({ prompt: false }) ? await os.capture(0, { maxSize: 3840 }).catch(() => null) : null;
   // then a first frame right away: the icon services can take seconds on a cold first launch
   const zh = info.locale.toLowerCase().startsWith("zh");
   const hud = new Hud(W, H, dpr);
@@ -77,7 +88,7 @@ async function main() {
 
   await RAPIER.init();
   const tPhysics = now() - t0;
-  const assets = await loadAssets(screenStill);
+  const assets = await loadAssets(screenStill, !info.noCapture);
   loaded = true;
   hud.scene.remove(loading.sprite);
   hud.panels.splice(hud.panels.indexOf(loading), 1);

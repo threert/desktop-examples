@@ -314,7 +314,7 @@ async function ready(bootGlobal, framesOk = () => true) {
 function action() {
   take.t0 = performance.now();
   D.record?.(true);
-  mark("action");
+  mark(`action @${Date.now()}`); // the wall clock: run.mjs puts the beats on the capture's own time
 }
 /** the end of the take: stop writing, quit (the app's own quit path, so it saves as it would) */
 async function cut(holdMs = 0) {
@@ -327,3 +327,27 @@ function fail(e) {
   console.error(`[take] failed: ${e?.stack ?? e}`);
   SYS.exit(1);
 }
+
+// ---- v2 takes (several apps in one take, on one clock)
+/** the take's shared start (Date.now() ms) that tools/takes/run.mjs gives every app of a take, so
+ *  their beats can take turns; null when the app runs alone */
+const EPOCH = globalThis.__take_epoch ?? null;
+/** start the action at the shared start (or now) */
+async function actionAt() {
+  if (EPOCH != null) while (Date.now() < EPOCH) await wait(5);
+  action();
+}
+/** wait until `s` seconds after the action began */
+async function beat(s, what) {
+  while ((performance.now() - take.t0) / 1000 < s) await wait(5);
+  if (what) mark(what);
+}
+/** bottom-right of the screen, above the Dock: the window's top-left so that its right edge is
+ *  `right` points from the screen's right and its bottom `bottom` points above the Dock */
+function cornerOf(right = 16, bottom = 0) {
+  const f = D.windowFrame() ?? [0, 0, innerWidth, innerHeight];
+  const v = screen().visible;
+  return { x: v[0] + v[2] - right - f[2], y: v[1] + v[3] - bottom - f[3] };
+}
+/** a file the runner writes into the take's resources (a cue from another app): true once it exists */
+const cue = (name) => !!D.readBinary?.(name);
