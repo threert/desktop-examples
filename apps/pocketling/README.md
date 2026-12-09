@@ -98,7 +98,7 @@ cost next to nothing while it keeps its look:
   counts as time away does.
 
 A hatched pet left alone, % of one core (headless, medians of 3 interleaved runs on one host binary,
-main's page against this one; an Apple M1 shared with other work, so the absolute numbers move from
+main's page against this one; an Apple M3 Max shared with other work, so the absolute numbers move from
 batch to batch while the ratios hold):
 
 | | main (every frame a full render) | now |
