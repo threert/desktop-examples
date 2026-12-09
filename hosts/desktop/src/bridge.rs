@@ -303,6 +303,14 @@ pub fn install(c: Ctx, native: Value, o: &Opts) {
         request(HostRequest::Drag);
         Ok(c.undefined())
     }));
+    def("windowFrame", c.function(|c, _, _| {
+        // [x, y, w, h] on screen, logical points, top-left origin; null headless
+        Ok(crate::window_frame().map(|f| c.json(&serde_json::json!(f).to_string())).unwrap_or(c.null()))
+    }));
+    def("cursor", c.function(|c, _, _| {
+        // the pointer on screen, logical points, top-left origin: [x, y]
+        Ok(crate::cursor_position().map(|(x, y)| c.json(&serde_json::json!([x, y]).to_string())).unwrap_or(c.null()))
+    }));
     def("focus", c.function(|c, _, _| {
         request(HostRequest::Focus);
         Ok(c.undefined())

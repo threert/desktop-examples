@@ -75,6 +75,8 @@ thread_local! {
     static RNG: Cell<u64> = const { Cell::new(0x9e37_79b9_7f4a_7c15) };
     /// the page's context (set once the page exists)
     static PAGE: Cell<Option<Ctx>> = const { Cell::new(None) };
+    /** the window's frame on screen (logical points, top-left origin), for `desktop.windowFrame()` */
+    static WIN_FRAME: Cell<Option<[f64; 4]>> = const { Cell::new(None) };
     /** --record: the page's clock (ms), advanced by the host instead of by the wall clock */
     static VCLOCK: Cell<Option<f64>> = const { Cell::new(None) };
     static RECORDING: Cell<bool> = const { Cell::new(false) };
@@ -83,6 +85,30 @@ thread_local! {
 /// Page time: the virtual clock while recording (--record), else the real one.
 pub fn clock() -> f64 {
     VCLOCK.with(|v| v.get()).unwrap_or_else(rt::page_now)
+}
+
+/// The window's frame on screen: x, y, width, height in logical points (None headless).
+pub fn window_frame() -> Option<[f64; 4]> {
+    WIN_FRAME.with(|f| f.get())
+}
+
+/// The pointer on screen, logical points, top-left origin (None where the platform can't say).
+pub fn cursor_position() -> Option<(f64, f64)> {
+    #[cfg(target_os = "macos")]
+    {
+        mac::cursor_position()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+fn note_frame(window: &Window) {
+    let s = window.scale_factor();
+    let p = window.outer_position().map(|p| p.to_logical::<f64>(s)).ok();
+    let z = window.inner_size().to_logical::<f64>(s);
+    WIN_FRAME.with(|f| f.set(p.map(|p| [p.x, p.y, z.width, z.height])));
 }
 
 /// --record: write the frames the page draws from now on (true), or stop writing (false).
@@ -692,6 +718,7 @@ impl App {
                 mac::stay_in_background(&window);
             }
         }
+        note_frame(&window);
         self.win = Some(Win {
             window,
             surface,
@@ -778,6 +805,7 @@ impl App {
                             w.window.set_outer_position(LogicalPosition::new(x, y));
                         }
                         let _ = w.window.request_inner_size(LogicalSize::new(ww, hh));
+                        note_frame(&w.window);
                     }
                 }
             }
@@ -945,6 +973,13 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             WindowEvent::Focused(f) => input(c, "focus", if f { 1.0 } else { 0.0 }, 0.0, 0.0, None),
+            WindowEvent::Moved(_) => {
+                // where the window is now (logical points): the page may be moving it, or the system
+                note_frame(&w.window);
+                if let Some([x, y, _, _]) = window_frame() {
+                    input(c, "moved", x, y, 0.0, None);
+                }
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 let (x, y) = (position.x / w.scale, position.y / w.scale);
                 w.cursor = (x, y);
