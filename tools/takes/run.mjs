@@ -1,7 +1,7 @@
 // Launch takes: the apps' choreographies for the launch MV, run live on this Mac's desktop (and
 // recorded by a screen capture), or rehearsed headless into a silent preview video.
 //   node tools/takes/run.mjs <take ...|all> --rehearse        headless, out/takes/<take>.mp4
-//   node tools/takes/run.mjs <take> --live [--capture <ThreeRT Capture.app>] [--takes <dir>]
+//   node tools/takes/run.mjs <take ...> --live [--capture [--capture-app <ThreeRT Capture.app>] [--takes <dir>]] [--wait <hours>]
 // A take's director is apps/<app>/tests/takes/<name>.js with tools/takes/hand.js in front of it;
 // the app runs it as its --test script. Nothing synthesizes OS input: the director plays the page
 // through its own input hooks (see hand.js). Live runs only while the screen is unlocked and the
@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 const root = resolve(import.meta.dirname, "..", "..");
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
-const names = args.filter((a, i) => !a.startsWith("--") && !args[i - 1]?.match(/^--(capture|takes|out)$/));
+const names = args.filter((a, i) => !a.startsWith("--") && !args[i - 1]?.match(/^--(capture-app|takes|out|wait)$/));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const MANIFEST = (id) => JSON.parse(readFileSync(join(root, "apps", id, "app.json"), "utf8"));
@@ -150,7 +150,7 @@ function launch(run, take, logDir) {
 
 async function live(take) {
   const t = TAKES[take];
-  const capApp = opt("--capture", "/Users/evan/code/3rt/launch-mv/tools/capture/ThreeRT Capture.app");
+  const capApp = opt("--capture-app", "/Users/evan/code/3rt/launch-mv/tools/capture/ThreeRT Capture.app");
   const takesDir = opt("--takes", "/Users/evan/code/3rt/launch-mv/takes");
   const capture = args.includes("--capture") || args.includes("--record");
   const logDir = join("/tmp", "threert-takes", "logs");
