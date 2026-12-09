@@ -1,0 +1,9 @@
+[package]
+name = "meridian"
+description = "Meridian: Your photos on the globe where you took them; replay a trip."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+threert-desktop = { workspace = true, features = ["photos"] }

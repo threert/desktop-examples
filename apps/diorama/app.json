@@ -1,0 +1,28 @@
+{
+  "id": "diorama",
+  "name": "Diorama",
+  "title": "Diorama 景深",
+  "version": "0.1.0",
+  "kind": "app",
+  "renderer": "webgpu",
+  "engine": "three",
+  "summary": "Step into your Portrait photos: their depth, lit and in motion.",
+  "icon": "brand/icon-1024.png",
+  "targets": {
+    "desktop": {
+      "platforms": [
+        "macos"
+      ],
+      "window": "app",
+      "bundleId": "dev.threert.diorama",
+      "sign": "development",
+      "plist": {
+        "NSPhotoLibraryUsageDescription": "Diorama shows your photo library. Your photos stay on this Mac.",
+        "LSApplicationCategoryType": "public.app-category.photography"
+      }
+    }
+  },
+  "formFactors": [
+    "desktop"
+  ]
+}

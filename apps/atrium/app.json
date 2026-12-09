@@ -1,0 +1,28 @@
+{
+  "id": "atrium",
+  "name": "Atrium",
+  "title": "Atrium 光庭",
+  "version": "0.1.0",
+  "kind": "app",
+  "renderer": "webgpu",
+  "engine": "three",
+  "summary": "A sunlit museum of your years, hung with your best photos.",
+  "targets": {
+    "desktop": {
+      "platforms": [
+        "macos"
+      ],
+      "window": "app",
+      "bundleId": "dev.threert.atrium",
+      "sign": "development",
+      "plist": {
+        "NSPhotoLibraryUsageDescription": "Atrium shows your photo library. Your photos stay on this Mac.",
+        "LSApplicationCategoryType": "public.app-category.photography"
+      }
+    }
+  },
+  "formFactors": [
+    "desktop"
+  ],
+  "icon": "brand/icon-1024.png"
+}

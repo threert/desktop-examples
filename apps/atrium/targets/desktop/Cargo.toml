@@ -1,0 +1,9 @@
+[package]
+name = "atrium"
+description = "Atrium: A sunlit museum of your years, hung with your best photos."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+threert-desktop = { workspace = true, features = ["photos"] }

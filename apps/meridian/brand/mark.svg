@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- Meridian · 经纬 mark (original): the globe's outline, one golden meridian, a journey arc. -->
+  <defs>
+    <radialGradient id="b" cx="0.33" cy="0.3" r="0.8"><stop offset="0" stop-color="#283e68"/><stop offset="1" stop-color="#090e1c"/></radialGradient>
+    <clipPath id="g"><circle cx="64" cy="64" r="44"/></clipPath>
+  </defs>
+  <circle cx="64" cy="64" r="46" fill="url(#b)"/>
+  <g clip-path="url(#g)" fill="none">
+    <ellipse cx="64" cy="64" rx="46" ry="14" stroke="#f4efe6" stroke-opacity="0.3" stroke-width="2"/>
+    <ellipse cx="64" cy="64" rx="19" ry="46" stroke="#ffc56e" stroke-width="3.5" transform="rotate(-16 64 64)"/>
+  </g>
+  <circle cx="64" cy="64" r="46" fill="none" stroke="#f4efe6" stroke-width="2.8"/>
+  <path d="M 47 76 C 46 52 66 38 84 44" fill="none" stroke="#fff0d7" stroke-width="2.8" stroke-linecap="round"/>
+  <circle cx="47" cy="76" r="4" fill="#fff6e6"/>
+  <circle cx="84" cy="44" r="5" fill="#fff6e6"/>
+</svg>

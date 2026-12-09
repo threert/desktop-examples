@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Diorama · 景深 — the mark: an arched window into a small stage at dusk. Layered hills step back
+       under a low sun; a person stands in front, caught by a warm rim of light. Original artwork,
+       MIT with the app. Masters: this file; apps/diorama/brand/icon-1024.png is rendered from it. -->
+  <defs>
+    <linearGradient id="frame" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d2546"/>
+      <stop offset="1" stop-color="#0a0e1c"/>
+    </linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c3368"/>
+      <stop offset="0.42" stop-color="#8d5c8e"/>
+      <stop offset="0.68" stop-color="#e07a86"/>
+      <stop offset="0.86" stop-color="#ffb46c"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fff4d6"/>
+      <stop offset="0.46" stop-color="#ffd59a"/>
+      <stop offset="0.5" stop-color="#ffb66e" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ff8a5c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="far" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9a74a6"/>
+      <stop offset="1" stop-color="#6c5590"/>
+    </linearGradient>
+    <linearGradient id="mid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5e4c88"/>
+      <stop offset="1" stop-color="#3d3268"/>
+    </linearGradient>
+    <linearGradient id="near" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2f2856"/>
+      <stop offset="1" stop-color="#1a1636"/>
+    </linearGradient>
+    <linearGradient id="person" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#0d1124"/>
+      <stop offset="1" stop-color="#1b1d3c"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd08a"/>
+      <stop offset="1" stop-color="#ff8f5e" stop-opacity="0.2"/>
+    </linearGradient>
+    <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a3466"/>
+      <stop offset="0.6" stop-color="#7a4f72"/>
+      <stop offset="1" stop-color="#a8656e"/>
+    </linearGradient>
+    <linearGradient id="hair" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#ffc07a" stop-opacity="0"/>
+      <stop offset="0.25" stop-color="#ffc07a" stop-opacity="0.95"/>
+      <stop offset="0.85" stop-color="#ffc07a" stop-opacity="0.6"/>
+      <stop offset="1" stop-color="#ffc07a" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="window">
+      <path d="M222 820 V470 A290 290 0 0 1 802 470 V820 Z"/>
+    </clipPath>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity="0.32"/>
+    </filter>
+    <filter id="inner" x="-5%" y="-5%" width="110%" height="110%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+  </defs>
+
+  <!-- the frame: the macOS icon body -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#frame)" filter="url(#shadow)"/>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="184.5" fill="none" stroke="#ffffff" stroke-opacity="0.06" stroke-width="3"/>
+
+  <!-- the stage, seen through the window -->
+  <g clip-path="url(#window)">
+    <rect x="200" y="160" width="624" height="680" fill="url(#sky)"/>
+    <circle cx="640" cy="566" r="160" fill="url(#sun)"/>
+    <path d="M200 610 C 290 560, 360 590, 430 570 S 560 520, 640 575 S 760 560, 824 585 V840 H200 Z" fill="url(#far)"/>
+    <path d="M200 670 C 280 640, 350 665, 440 650 S 600 615, 700 655 S 790 640, 824 650 V840 H200 Z" fill="url(#mid)"/>
+    <path d="M200 735 C 300 705, 380 730, 480 718 S 640 690, 740 722 S 800 715, 824 720 V840 H200 Z" fill="url(#near)"/>
+    <!-- the person, in front: head and shoulders, hair up in a bun, turned a little toward the sun -->
+    <g>
+      <path id="who" d="M300 840 C 304 768, 340 726, 404 708 C 432 700, 446 690, 452 670 L 456 646
+        C 428 632, 412 604, 412 572 C 412 552, 418 534, 430 520 C 418 508, 414 490, 422 474 C 432 456, 456 450, 474 460
+        C 484 456, 496 454, 508 456 C 552 462, 580 500, 578 548 C 577 586, 562 620, 534 640 L 540 668
+        C 546 688, 562 698, 590 706 C 650 722, 684 764, 690 840 Z" fill="url(#person)"/>
+      <clipPath id="whoClip"><use href="#who"/></clipPath>
+      <!-- the rim the sun puts on the lit side, inside the silhouette -->
+      <g clip-path="url(#whoClip)">
+        <path d="M534 640 C 562 620, 577 586, 578 548 C 580 500, 552 462, 508 456" fill="none" stroke="url(#rim)" stroke-width="12"/>
+        <path d="M540 668 C 546 688, 562 698, 590 706 C 650 722, 684 764, 690 840" fill="none" stroke="#ffb46c" stroke-opacity="0.7" stroke-width="10"/>
+      </g>
+    </g>
+    <!-- the opening's depth: its left wall catches the sun -->
+    <path d="M222 820 V470 A290 290 0 0 1 512 180 A262 270 0 0 0 250 470 V820 Z" fill="url(#wall)"/>
+    <!-- the window's depth: a soft shade inside its edge -->
+    <path d="M222 820 V470 A290 290 0 0 1 802 470 V820 Z" fill="none" stroke="#05070f" stroke-opacity="0.55" stroke-width="34" filter="url(#inner)"/>
+  </g>
+
+  <!-- a hairline of lamp light along the arch -->
+  <path d="M802 800 V470 A290 290 0 0 0 600 194" fill="none" stroke="url(#hair)" stroke-width="5" stroke-linecap="round"/>
+  <!-- the sill -->
+  <path d="M206 822 H818" stroke="#ffffff" stroke-opacity="0.08" stroke-width="4" stroke-linecap="round"/>
+</svg>

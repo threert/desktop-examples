@@ -7,7 +7,7 @@
 // apps/<id>/targets/<target>/ and runs on the host family hosts/<target>/.
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = import.meta.dirname;
@@ -38,7 +38,9 @@ for (const p of picked) {
 }
 const ids = picked.length ? picked : Object.keys(APPS).filter((id) => APPS[id].targets?.[target]);
 
-const threeBuild = join(root, "node_modules", "three", "build");
+// the real path: esbuild resolves three.webgpu.js's own "./three.tsl.js" through symlinks (a worktree's
+// node_modules may be one), and two copies of the node system break shaders (ids collide)
+const threeBuild = realpathSync(join(root, "node_modules", "three", "build"));
 const threePlugin = {
   name: "three-webgpu",
   setup(b) {
@@ -49,6 +51,19 @@ const threePlugin = {
   },
 };
 const kib = (p) => (statSync(p).size / 1024).toFixed(1) + " KiB";
+
+/** codesign identity for a target's "sign" setting ("-" = ad hoc) */
+function signingIdentity(mode) {
+  if (process.env.THREERT_SIGN_IDENTITY) return process.env.THREERT_SIGN_IDENTITY;
+  if (mode !== "development") return "-";
+  try {
+    const out = execFileSync("security", ["find-identity", "-v", "-p", "codesigning"]).toString();
+    const m = out.match(/\b([0-9A-F]{40}) "Apple Development:[^"]*"/);
+    if (m) return m[1];
+  } catch { /* no keychain */ }
+  console.warn("no Apple Development identity: signing ad hoc (macOS will ask for permissions again after each build)");
+  return "-";
+}
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const t0 = performance.now();
 
@@ -124,6 +139,22 @@ for (const id of ids) {
     else cpSync(join(out, f), join(res, f), { recursive: true });
   }
   const plist = Object.entries(t.plist ?? {}).map(([k, v]) => `\n  <key>${esc(k)}</key><string>${esc(v)}</string>`).join("");
+  // an app window (`"window": "app"`) has a Dock icon and a menu; a pet or a saver has neither
+  const agent = t.window !== "app";
+  // the icon: a 1024 px PNG named by app.json "icon" → AppIcon.icns
+  let iconKey = "";
+  if (app.icon) {
+    const src = join(here, app.icon);
+    const set = join(root, "out", `${id}.iconset`);
+    rmSync(set, { recursive: true, force: true });
+    mkdirSync(set, { recursive: true });
+    for (const [px, name] of [[16, "16x16"], [32, "16x16@2x"], [32, "32x32"], [64, "32x32@2x"], [128, "128x128"], [256, "128x128@2x"], [256, "256x256"], [512, "256x256@2x"], [512, "512x512"], [1024, "512x512@2x"]]) {
+      execFileSync("sips", ["-z", String(px), String(px), src, "--out", join(set, `icon_${name}.png`)], { stdio: "ignore" });
+    }
+    execFileSync("iconutil", ["-c", "icns", set, "-o", join(res, "AppIcon.icns")]);
+    rmSync(set, { recursive: true, force: true });
+    iconKey = `\n  <key>CFBundleIconFile</key><string>AppIcon</string>`;
+  }
   writeFileSync(join(bundle, "Contents", "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -132,22 +163,31 @@ for (const id of ids) {
   <key>CFBundleIdentifier</key><string>${esc(t.bundleId)}</string>
   <key>CFBundleExecutable</key><string>${id}</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>${esc(app.version ?? "0.1.0")}</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>LSUIElement</key><true/>
+  <key>LSUIElement</key>${agent ? "<true/>" : "<false/>"}${iconKey}
   <key>NSHighResolutionCapable</key><true/>
   <key>LSEnvironment</key><dict><key>MallocLargeCache</key><string>0</string></dict>${plist}
 </dict></plist>
 `);
-  // ad-hoc signature: allow-jit (hosts/desktop/App.entitlements) is what lets JavaScriptCore JIT;
-  // an app that needs more (Hotline: the microphone) names its own file in its desktop target
+  // the signature: allow-jit (hosts/desktop/App.entitlements) is what lets JavaScriptCore JIT; an
+  // app that needs more (Hotline: the microphone) names its own file in its desktop target.
+  // Ad hoc by default. Apps that ask for a privacy permission (the photo library) want a stable
+  // identity, or macOS forgets the user's answer at every build: `"sign": "development"` signs
+  // with THREERT_SIGN_IDENTITY or the keychain's first Apple Development certificate.
   const ent = t.entitlements ? join(tdir, t.entitlements) : join(root, "hosts", "desktop", "App.entitlements");
-  const sign = (p) => execFileSync("codesign", ["--force", "--sign", "-", "--entitlements", ent, p], { stdio: "inherit" });
+  const identity = signingIdentity(t.sign);
+  const sign = (p) => execFileSync("codesign", ["--force", "--sign", identity, "--entitlements", ent, p], { stdio: "inherit" });
   for (const name of helperNames) if (existsSync(join(bundle, "Contents", "MacOS", name))) sign(join(bundle, "Contents", "MacOS", name));
   sign(bundle);
   sign(bin); // the bare binary too (headless tests run it directly)
   const du = execFileSync("du", ["-sk", bundle]).toString().split("\t")[0];
-  console.log(`[${id}] ${bundle} (${(Number(du) / 1024).toFixed(2)} MiB on disk, ${profile})`);
+  // what a download weighs: the bundle zipped the way Finder / GitHub releases do
+  const zip = join(root, "out", `${app.name}.zip`);
+  rmSync(zip, { force: true });
+  execFileSync("ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", bundle, zip]);
+  const dl = statSync(zip).size / 1048576;
+  console.log(`[${id}] ${bundle} (${(Number(du) / 1024).toFixed(2)} MiB on disk, ${dl.toFixed(2)} MiB zipped, ${profile}${identity === "-" ? ", ad hoc" : ""})`);
 }
 console.log(`built ${ids.join(", ")} (${target}) in ${((performance.now() - t0) / 1000).toFixed(1)} s`);

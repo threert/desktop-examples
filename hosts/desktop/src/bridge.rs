@@ -56,6 +56,15 @@ pub fn load_window_pos() -> Option<(f64, f64)> {
     let v: serde_json::Value = serde_json::from_str(&s).ok()?;
     Some((v["x"].as_f64()?, v["y"].as_f64()?))
 }
+/// An app window's last frame (logical px): x, y, width, height.
+pub fn load_window_frame() -> Option<(f64, f64, f64, f64)> {
+    let s = std::fs::read_to_string(data_dir().join("window.json")).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&s).ok()?;
+    Some((v["x"].as_f64()?, v["y"].as_f64()?, v["w"].as_f64()?, v["h"].as_f64()?))
+}
+pub fn save_window_frame(x: f64, y: f64, w: f64, h: f64) {
+    let _ = std::fs::write(data_dir().join("window.json"), serde_json::json!({ "x": x, "y": y, "w": w, "h": h }).to_string());
+}
 pub fn save_window_pos(x: f64, y: f64) {
     let _ = std::fs::write(data_dir().join("window.json"), serde_json::json!({ "x": x, "y": y }).to_string());
 }
@@ -146,6 +155,34 @@ pub fn post_event(kind: &'static str, json: String) {
     });
 }
 
+/// `<data dir>/cache/<name>` for a plain file name (letters, digits, "-", "_", ".", no "..")
+fn cache_path(name: &str) -> Option<PathBuf> {
+    let ok = !name.is_empty() && name.len() <= 128 && !name.starts_with('.') && name.chars().all(|ch| ch.is_ascii_alphanumeric() || "-_.".contains(ch));
+    ok.then(|| data_dir().join("cache").join(name))
+}
+
+/// The bytes of an ArrayBuffer or an ArrayBuffer view (copied).
+fn view_bytes(c: Ctx, v: Value) -> Option<Vec<u8>> {
+    if !v.is_object(c) {
+        return None;
+    }
+    unsafe {
+        let o = v.0 as jsc::JSObjectRef;
+        let p = jsc::JSObjectGetTypedArrayBytesPtr(c.0, o, std::ptr::null_mut()) as *const u8;
+        if !p.is_null() {
+            let len = jsc::JSObjectGetTypedArrayByteLength(c.0, o, std::ptr::null_mut());
+            let off = jsc::JSObjectGetTypedArrayByteOffset(c.0, o, std::ptr::null_mut());
+            return Some(std::slice::from_raw_parts(p.add(off), len).to_vec());
+        }
+        let p = jsc::JSObjectGetArrayBufferBytesPtr(c.0, o, std::ptr::null_mut()) as *const u8;
+        if !p.is_null() {
+            let len = jsc::JSObjectGetArrayBufferByteLength(c.0, o, std::ptr::null_mut());
+            return Some(std::slice::from_raw_parts(p, len).to_vec());
+        }
+        None
+    }
+}
+
 fn arg_str(c: Ctx, a: &[Value], i: usize) -> String {
     a.get(i).map(|v| v.to_string(c)).unwrap_or_default()
 }
@@ -184,7 +221,9 @@ pub fn install(c: Ctx, native: Value, o: &Opts) {
         "pid": std::process::id(),
         "bench": o.bench,
         "scene": o.scene,
+        "recording": o.record.is_some(),
         "agent": cfg!(feature = "agent"),
+        "window": if o.headless.is_some() { "headless" } else if crate::app_window().is_some() { "app" } else { "pet" },
     });
     let info = info.to_string();
     def("info", c.function(move |c, _, _| Ok(c.json(&info))));
@@ -209,6 +248,24 @@ pub fn install(c: Ctx, native: Value, o: &Opts) {
             return Ok(c.null());
         }
         Ok(std::fs::read(resources().join(rel)).map(|b| c.array_buffer(b)).unwrap_or(c.null()))
+    }));
+    // the app's own cache (computed data worth keeping between launches): <data dir>/cache/<name>
+    def("readCache", c.function(|c, _, a| {
+        let Some(p) = cache_path(&arg_str(c, a, 0)) else { return Ok(c.null()) };
+        Ok(std::fs::read(p).map(|b| c.array_buffer(b)).unwrap_or(c.null()))
+    }));
+    def("writeCache", c.function(|c, _, a| {
+        let Some(p) = cache_path(&arg_str(c, a, 0)) else { return Ok(c.bool(false)) };
+        let Some(bytes) = a.get(1).and_then(|v| view_bytes(c, *v)) else { return Ok(c.bool(false)) };
+        let _ = std::fs::create_dir_all(data_dir().join("cache"));
+        // write then rename: a crash never leaves half a file
+        let tmp = p.with_extension("tmp");
+        let ok = std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, &p)).is_ok();
+        Ok(c.bool(ok))
+    }));
+    def("removeCache", c.function(|c, _, a| {
+        let Some(p) = cache_path(&arg_str(c, a, 0)) else { return Ok(c.bool(false)) };
+        Ok(c.bool(std::fs::remove_file(p).is_ok()))
     }));
     #[cfg(feature = "agent")]
     {
@@ -323,12 +380,30 @@ pub fn install(c: Ctx, native: Value, o: &Opts) {
         request(HostRequest::Cursor(arg_str(c, a, 0)));
         Ok(c.undefined())
     }));
+    // open a web page, a mail link or a System Settings pane (x-apple.systempreferences:...)
+    def("openURL", c.function(|c, _, a| {
+        let url = arg_str(c, a, 0);
+        let ok = ["https://", "http://", "mailto:", "x-apple.systempreferences:"].iter().any(|p| url.starts_with(p))
+            && std::process::Command::new("/usr/bin/open").arg(&url).spawn().is_ok();
+        Ok(c.bool(ok))
+    }));
+    // app windows: full screen on (true), off (false) or toggled (no argument)
+    def("setFullscreen", c.function(|c, _, a| {
+        let v = a.first().copied();
+        request(HostRequest::Fullscreen(v.filter(|v| !v.is_undefined(c)).map(|v| v.to_bool(c))));
+        Ok(c.undefined())
+    }));
     def("relaunch", c.function(|c, _, _| {
         request(HostRequest::Relaunch);
         Ok(c.undefined())
     }));
     def("quit", c.function(|c, _, _| {
         request(HostRequest::Quit);
+        Ok(c.undefined())
+    }));
+    // --record (headless): write the frames from now on (true) or stop writing (false)
+    def("record", c.function(|c, _, a| {
+        crate::set_recording(a.first().is_none_or(|v| v.to_bool(c)));
         Ok(c.undefined())
     }));
 

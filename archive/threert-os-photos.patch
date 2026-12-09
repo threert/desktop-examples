@@ -1,0 +1,2367 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 0e19d1a..ad465e7 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -236,6 +236,8 @@ jobs:
+             runtime
+             webgpu
+       - run: cd runtime && cargo test --release --locked
++      # ThreeRT.os.photos (PhotoKit, Vision, AVFoundation): off by default, so check it on its own
++      - run: cd runtime && cargo build -p threert-os --features photos --release --locked
+       - run: cd webgpu && cargo test --release --locked
+       - run: node tools/build.ts --renderer webgpu
+       - run: node tools/check-webgpu-gate.ts --render
+diff --git a/docs/OS-ASSETS.md b/docs/OS-ASSETS.md
+index a5a3c9f..90ff287 100644
+--- a/docs/OS-ASSETS.md
++++ b/docs/OS-ASSETS.md
+@@ -5,6 +5,7 @@
+ > `runtime/js/os.ts` (`ThreeRT.os`, mounted by `installRuntime()`). Contract:
+ > `interface NativeOS` in `runtime/js/native.d.ts`. Tests: `tools/runtime/test/os.test.ts`,
+ > `cargo test -p threert-os`, and the probe `cargo run --release -p threert-os --example probe`.
++> The photo library has its own page: [OS-PHOTOS.md](OS-PHOTOS.md) (`ThreeRT.os.photos`).
+ > First user: the Icon Remix screensaver in [threert/examples](https://github.com/threert/examples) ([`apps/iconremix`](https://github.com/threert/examples/tree/main/apps/iconremix)).
+ 
+ A native ThreeRT app is not a web page in a sandbox. It runs on the user's machine, so it can show
+diff --git a/docs/OS-PHOTOS.md b/docs/OS-PHOTOS.md
+new file mode 100644
+index 0000000..cf1f190
+--- /dev/null
++++ b/docs/OS-PHOTOS.md
+@@ -0,0 +1,79 @@
++# ThreeRT.os.photos — the user's photo library
++
++> Status: macOS (PhotoKit). The same Objective-C compiles for iOS; Android (MediaStore) is next.
++> Native: `runtime/crates/os`, feature `photos` (`src/photos.m` + `src/photos.rs`, mounted as
++> `__native.os.photos`). JavaScript: `runtime/js/photos.ts` (`ThreeRT.os.photos`). Contract:
++> `interface NativePhotos` in `runtime/js/native.d.ts`. Tests: `tools/runtime/test/photos.test.ts`.
++> First users: the photo apps in [threert/examples](https://github.com/threert/examples)
++> (`apps/myriad`, `apps/diorama`, `apps/meridian`, `apps/atrium`), whose
++> `tools/photos-api-check.js` exercises every call against a real library.
++
++A native app can show people their own photos the way a web page in a WebView cannot: the whole
++library at once, the depth and mattes inside a Portrait photo, a Live Photo's movie, what Vision sees
++in each picture. `ThreeRT.os.photos` gives a three.js scene all of it as ordinary inputs: columns of
++numbers, `ImageBitmap`s that become textures, typed arrays.
++
++```ts
++const photos = ThreeRT.os.photos;
++if (await photos.requestAccess() !== "authorized") showHowToAllow();
++const lib = await photos.library();                       // every asset, oldest first, as columns
++const shown = lib.select({ without: ["screenshot", "video"] });
++const atlas = await photos.atlas(shown, { cell: 16, cols: 256 }); // the whole library in one texture
++const tex = new THREE.Texture(atlas.image); tex.needsUpdate = true;
++const [u0, v0, u1, v1] = atlas.uv(42);                    // where shown[42] is
++const big = await photos.image(shown[42], { maxSize: 4096 });  // downloads from iCloud if needed
++const d = await photos.depth(lib.select({ with: ["portrait"] })[0], { mattes: ["person", "sky"] });
++const live = await photos.live(i, { fps: 15 });           // { frames: ImageBitmap[], still, ... }
++const v = await photos.analyze(shown, { features: ["featurePrint", "aesthetics"], onProgress });
++```
++
++## Calls
++
++| Call | Gives you |
++|---|---|
++| `access()` / `requestAccess()` | `"authorized"`, `"limited"`, `"denied"`, `"restricted"`, `"notDetermined"`, or `"unavailable"` (no native module, or no `NSPhotoLibraryUsageDescription` in Info.plist) |
++| `library({ includeHidden })` | a snapshot of every asset, oldest first: `ids`, `time`, `modified`, `lat`/`lon`/`altitude` (NaN without a location), `width`, `height`, `duration`, `flags` (`PhotoFlag`: video, live, portrait, panorama, screenshot, hdr, favorite, hidden, edited, burst, cinematic, spatial, slomo, timelapse, shared); `select()`, `is()`, `indexOf(id)` |
++| `albums()` | your albums, synced and shared albums, smart albums (Favorites, Selfies, Portrait, ...) with `members` as indices |
++| `image(i, { maxSize, square, network })` | one picture, longest side ≤ `maxSize`; iCloud download when the Mac keeps only a preview (`network`, default on) |
++| `thumbnail(i, { size, crop })` | a small square picture |
++| `atlas(indices, { cell, cols, crop, network })` | many pictures in one image (≤ 16384 px each way) and their UV rectangles; local previews only unless `network` |
++| `depth(i, { mattes })` | the original's disparity (normalised 0..1, 1 = near, oriented like the photo) and its person / hair / skin / teeth / glasses / sky mattes; `null` without depth |
++| `live(i, opts)` / `video(i, opts)` | a Live Photo's or a video's frames as `ImageBitmap`s (`fps`, `start`, `maxFrames`, `maxSize`) |
++| `metadata(i)` | the original file's camera, lens, exposure, heading, auxiliary images |
++| `analyze(indices, { features })` | Vision on each picture, in batches: `labels`, `aesthetics` (+ `utility`), `featurePrint` (768 floats), `faces` (+ area), `color` (+ 4×4 palette), `saliency` (box), `horizon` (angle) |
++
++Indices name assets of the snapshot the last `library()` took; persist `ids` instead. Nothing is cached
++to disk by the runtime: an app caches what it computes (an embedding of feature prints, a curated
++selection) keyed by `ids` and `modified`.
++
++## How it is built
++
++- Every call that touches the library runs on a worker thread (`rt::spawn`) and answers on the main
++  thread; PhotoKit requests are synchronous there, so a call never needs the main run loop (headless
++  hosts work).
++- Pixels land in buffers Rust allocated (`threert_os_alloc`), so they become Canvas 2D images and
++  ArrayBuffers without a copy. Pictures are premultiplied sRGB RGBA8, rows top-down.
++- `atlas` requests the pictures in parallel (`dispatch_apply`) and draws each straight into its cell of
++  the shared buffer.
++- `depth` and the mattes come from the original file's auxiliary images through Core Image, which
++  also applies the photo's orientation. The original is read once for a depth call and its mattes.
++- `live` writes the paired movie to a temporary file and samples it with `AVAssetImageGenerator`;
++  `video` asks PhotoKit for the asset's `AVAsset`.
++- The feature is off by default: Photos, Vision and AVFoundation are linked (and loaded at launch) only
++  by apps that turn it on. The app's Info.plist must carry `NSPhotoLibraryUsageDescription`, and its
++  signature should be stable (a development or distribution identity, not ad hoc), or macOS asks for
++  permission again after every build.
++
++## Measured (M3 Max, an iCloud library of about 50,000 assets with "Optimize Mac Storage")
++
++| Call | Time |
++|---|---|
++| `library()` | 0.8–1.4 s |
++| `albums()` (~70) | 1.9 s |
++| `atlas` 4,096 × 64 px | 150 ms |
++| `atlas` ~37,000 × 16 px (every photo, 4096×2304) | 1.6 s |
++| `image` 4032×3024 from iCloud | 0.9 s |
++| `depth` + 3 mattes | 0.13 s (1 s when the original downloads) |
++| `live`, 33 frames at 512 px | 0.4 s |
++| `analyze`, every feature | ≈13 ms a photo |
++| `analyze`, feature print only | ≈3.4 ms a photo |
+diff --git a/runtime/Cargo.lock b/runtime/Cargo.lock
+index 7d63483..b45c991 100644
+--- a/runtime/Cargo.lock
++++ b/runtime/Cargo.lock
+@@ -1836,6 +1836,7 @@ name = "threert-os"
+ version = "0.1.0"
+ dependencies = [
+  "block2",
++ "cc",
+  "objc2",
+  "objc2-app-kit",
+  "objc2-core-foundation",
+diff --git a/runtime/crates/os/Cargo.toml b/runtime/crates/os/Cargo.toml
+index 63bc607..444241c 100644
+--- a/runtime/crates/os/Cargo.toml
++++ b/runtime/crates/os/Cargo.toml
+@@ -5,6 +5,14 @@ version.workspace = true
+ edition.workspace = true
+ license.workspace = true
+ 
++[features]
++# `ThreeRT.os.photos`: the user's photo library (PhotoKit, Vision, AVFoundation on Apple platforms).
++# Off by default: those frameworks are linked (and loaded at launch) only by apps that use it.
++photos = ["dep:cc"]
++
++[build-dependencies]
++cc = { version = "1", optional = true }
++
+ [dependencies]
+ jsc.workspace = true
+ rt.workspace = true
+diff --git a/runtime/crates/os/build.rs b/runtime/crates/os/build.rs
+new file mode 100644
+index 0000000..1a2ff86
+--- /dev/null
++++ b/runtime/crates/os/build.rs
+@@ -0,0 +1,16 @@
++// Compiles the photo library bridge (src/photos.m) when the `photos` feature is on and the target is
++// an Apple platform, and links the frameworks it uses.
++fn main() {
++    println!("cargo:rerun-if-changed=src/photos.m");
++    #[cfg(feature = "photos")]
++    {
++        let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
++        if os == "macos" || os == "ios" {
++            cc::Build::new().file("src/photos.m").flag("-fobjc-arc").flag("-fmodules").flag("-Wno-unguarded-availability-new").flag("-Wno-unused-parameter").compile("threert_os_photos");
++            for f in ["Photos", "Vision", "AVFoundation", "CoreImage", "CoreMedia", "CoreLocation", "ImageIO", "CoreGraphics", "Foundation"] {
++                println!("cargo:rustc-link-lib=framework={f}");
++            }
++            println!("cargo:rustc-link-lib=framework={}", if os == "macos" { "AppKit" } else { "UIKit" });
++        }
++    }
++}
+diff --git a/runtime/crates/os/src/lib.rs b/runtime/crates/os/src/lib.rs
+index 099ec85..bdf420b 100644
+--- a/runtime/crates/os/src/lib.rs
++++ b/runtime/crates/os/src/lib.rs
+@@ -30,6 +30,9 @@ use linux as imp;
+ #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+ mod other;
+ 
++#[cfg(all(feature = "photos", any(target_os = "macos", target_os = "ios")))]
++pub mod photos;
++
+ // The Linux providers are plain std code: build and unit-test them on every host.
+ #[cfg(all(test, not(target_os = "linux")))]
+ #[path = "linux.rs"]
+@@ -109,12 +112,16 @@ pub fn sheet_size(n: usize, cell: u32, cols: u32) -> Option<(u32, u32)> {
+ 
+ /// `{platform, version, providers}`
+ pub fn info_json() -> String {
+-    json!({ "platform": imp::PLATFORM, "version": imp::os_version(), "providers": imp::providers() }).to_string()
++    json!({ "platform": imp::PLATFORM, "version": imp::os_version(), "providers": providers() }).to_string()
+ }
+ 
+ /// The providers this build implements on this platform (and OS version).
+ pub fn providers() -> Vec<&'static str> {
+-    imp::providers()
++    #[allow(unused_mut)]
++    let mut v = imp::providers();
++    #[cfg(all(feature = "photos", any(target_os = "macos", target_os = "ios")))]
++    v.push("photos");
++    v
+ }
+ 
+ /// Installed applications, sorted by name (any thread; scans the disk).
+@@ -382,6 +389,9 @@ pub fn install(c: Ctx, native: Value) {
+     }));
+     def("user", c.function(|c, _, _| Ok(c.str(&user_json()))));
+ 
++    #[cfg(all(feature = "photos", any(target_os = "macos", target_os = "ios")))]
++    photos::install(c, o);
++
+     native.set(c, "os", o);
+ }
+ 
+diff --git a/runtime/crates/os/src/photos.m b/runtime/crates/os/src/photos.m
+new file mode 100644
+index 0000000..815b90e
+--- /dev/null
++++ b/runtime/crates/os/src/photos.m
+@@ -0,0 +1,832 @@
++// The photo library for `ThreeRT.os.photos` on Apple platforms: PhotoKit for the assets, their
++// pictures, Live Photo and video frames, ImageIO / Core Image for the original file's depth and
++// mattes, Vision for analysis. Rust calls these through the C ABI below (see photos.rs); every
++// call blocks, so the binding runs it on a worker thread.
++//
++// Pixels are premultiplied RGBA8, rows top-down, sRGB, in buffers allocated by Rust
++// (`threert_os_alloc`), so they become Canvas 2D images and ArrayBuffers without a copy.
++// Strings are malloc'd C strings the caller frees.
++//
++// Indices refer to the snapshot the last `trp_library` call took (sorted by creation date).
++
++#import <Foundation/Foundation.h>
++#import <Photos/Photos.h>
++#import <Vision/Vision.h>
++#import <AVFoundation/AVFoundation.h>
++#import <CoreImage/CoreImage.h>
++#import <ImageIO/ImageIO.h>
++#include <math.h>
++#include <stdatomic.h>
++#if TARGET_OS_OSX
++#import <AppKit/AppKit.h>
++typedef NSImage PlatformImage;
++static CGImageRef cg_of(NSImage *img) { return [img CGImageForProposedRect:NULL context:nil hints:nil]; }
++#else
++#import <UIKit/UIKit.h>
++typedef UIImage PlatformImage;
++static CGImageRef cg_of(UIImage *img) { return img.CGImage; }
++#endif
++
++#pragma clang diagnostic ignored "-Wdeprecated-declarations"
++
++typedef struct { uint8_t *data; size_t len; } trp_bytes;
++
++/** Rust's allocator: the buffer becomes a Vec<u8> / Box<[u8]> on the other side (zeroed). */
++extern uint8_t *threert_os_alloc(size_t len);
++/** Download progress (0..1) for the request `token` names; any thread. */
++extern void threert_os_progress(uint64_t token, double progress);
++
++static trp_bytes none(void) { return (trp_bytes){ NULL, 0 }; }
++
++static char *dup_json(id obj) {
++  if (!obj) return NULL;
++  NSData *d = [NSJSONSerialization dataWithJSONObject:obj options:0 error:nil];
++  if (!d) return NULL;
++  char *s = malloc(d.length + 1);
++  memcpy(s, d.bytes, d.length);
++  s[d.length] = 0;
++  return s;
++}
++
++// ------------------------------------------------------------------------------------- access
++
++static BOOL has_usage_description(void) {
++  return [[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSPhotoLibraryUsageDescription"] != nil;
++}
++
++/** -2: the app's Info.plist has no NSPhotoLibraryUsageDescription (asking would be refused);
++ *  else PHAuthorizationStatus: 0 not determined, 1 restricted, 2 denied, 3 authorized, 4 limited */
++int trp_access(void) {
++  if (!has_usage_description()) return -2;
++  return (int)[PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelReadWrite];
++}
++
++int trp_request_access(void) {
++  if (!has_usage_description()) return -2;
++  int now = (int)[PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelReadWrite];
++  if (now != PHAuthorizationStatusNotDetermined) return now;
++  dispatch_semaphore_t s = dispatch_semaphore_create(0);
++  __block int r = 0;
++  [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelReadWrite handler:^(PHAuthorizationStatus st) {
++    r = (int)st;
++    dispatch_semaphore_signal(s);
++  }];
++  dispatch_semaphore_wait(s, DISPATCH_TIME_FOREVER);
++  return r;
++}
++
++// ------------------------------------------------------------------------------------ snapshot
++
++static NSLock *g_lock;
++static PHFetchResult<PHAsset *> *g_assets;
++
++static void ensure_lock(void) {
++  static dispatch_once_t once;
++  dispatch_once(&once, ^{ g_lock = [NSLock new]; });
++}
++
++static PHAsset *asset_at(uint32_t i) {
++  ensure_lock();
++  [g_lock lock];
++  PHFetchResult *r = g_assets;
++  [g_lock unlock];
++  if (!r || i >= r.count) return nil;
++  return [r objectAtIndex:i];
++}
++
++enum {
++  F_VIDEO = 1, F_LIVE = 2, F_PORTRAIT = 4, F_PANORAMA = 8, F_SCREENSHOT = 16, F_HDR = 32, F_FAVORITE = 64,
++  F_HIDDEN = 128, F_EDITED = 256, F_BURST = 512, F_CINEMATIC = 1024, F_SPATIAL = 2048, F_SLOMO = 4096,
++  F_TIMELAPSE = 8192, F_SHARED = 16384,
++};
++
++static uint32_t flags_of(PHAsset *a) {
++  uint32_t f = 0;
++  PHAssetMediaSubtype s = a.mediaSubtypes;
++  if (a.mediaType == PHAssetMediaTypeVideo) f |= F_VIDEO;
++  if (s & PHAssetMediaSubtypePhotoLive) f |= F_LIVE;
++  if (s & PHAssetMediaSubtypePhotoDepthEffect) f |= F_PORTRAIT;
++  if (s & PHAssetMediaSubtypePhotoPanorama) f |= F_PANORAMA;
++  if (s & PHAssetMediaSubtypePhotoScreenshot) f |= F_SCREENSHOT;
++  if (s & PHAssetMediaSubtypePhotoHDR) f |= F_HDR;
++  if (s & PHAssetMediaSubtypeVideoCinematic) f |= F_CINEMATIC;
++  if (s & PHAssetMediaSubtypeVideoHighFrameRate) f |= F_SLOMO;
++  if (s & PHAssetMediaSubtypeVideoTimelapse) f |= F_TIMELAPSE;
++  if (@available(macOS 15.0, iOS 18.0, *)) {
++    if (s & PHAssetMediaSubtypeSpatialMedia) f |= F_SPATIAL;
++  }
++  if (a.isFavorite) f |= F_FAVORITE;
++  if (a.isHidden) f |= F_HIDDEN;
++  if (a.hasAdjustments) f |= F_EDITED;
++  if (a.burstIdentifier) f |= F_BURST;
++  if (a.sourceType & PHAssetSourceTypeCloudShared) f |= F_SHARED;
++  return f;
++}
++
++static size_t align8(size_t x) { return (x + 7) & ~(size_t)7; }
++
++/** Fetch every asset (oldest first) and keep the snapshot. Layout of the result:
++ *  u32 count, u32 idsBytes, ids (UTF-8, '\n'-separated), pad to 8, then columns of `count`:
++ *  f64 created ms, f64 modified ms, f32 lat, f32 lon, f32 altitude (NaN without a location),
++ *  u32 width, u32 height, f32 duration s, u32 flags. */
++trp_bytes trp_library(int include_hidden) {
++  @autoreleasepool {
++    PHFetchOptions *o = [PHFetchOptions new];
++    o.includeHiddenAssets = include_hidden != 0;
++    o.includeAllBurstAssets = NO;
++    o.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"creationDate" ascending:YES] ];
++    PHFetchResult<PHAsset *> *r = [PHAsset fetchAssetsWithOptions:o];
++    NSUInteger n = r.count;
++    NSMutableData *ids = [NSMutableData dataWithCapacity:n * 44];
++    double *created = malloc(n * 8), *modified = malloc(n * 8);
++    float *lat = malloc(n * 4), *lon = malloc(n * 4), *alt = malloc(n * 4), *dur = malloc(n * 4);
++    uint32_t *w = malloc(n * 4), *h = malloc(n * 4), *fl = malloc(n * 4);
++    __block NSUInteger k = 0;
++    [r enumerateObjectsUsingBlock:^(PHAsset *a, NSUInteger i, BOOL *stop) {
++      @autoreleasepool {
++        NSString *lid = a.localIdentifier;
++        if (i) [ids appendBytes:"\n" length:1];
++        [ids appendData:[lid dataUsingEncoding:NSUTF8StringEncoding]];
++        created[i] = a.creationDate ? a.creationDate.timeIntervalSince1970 * 1000.0 : NAN;
++        modified[i] = a.modificationDate ? a.modificationDate.timeIntervalSince1970 * 1000.0 : NAN;
++        CLLocation *l = a.location;
++        if (l && CLLocationCoordinate2DIsValid(l.coordinate) && !(l.coordinate.latitude == 0 && l.coordinate.longitude == 0)) {
++          lat[i] = l.coordinate.latitude;
++          lon[i] = l.coordinate.longitude;
++          alt[i] = l.verticalAccuracy >= 0 ? l.altitude : NAN;
++        } else {
++          lat[i] = lon[i] = alt[i] = NAN;
++        }
++        w[i] = (uint32_t)a.pixelWidth;
++        h[i] = (uint32_t)a.pixelHeight;
++        dur[i] = (float)a.duration;
++        fl[i] = flags_of(a);
++        k = i + 1;
++      }
++    }];
++    n = k;
++    size_t head = align8(8 + ids.length);
++    size_t len = head + n * (8 + 8 + 4 * 7);
++    uint8_t *out = threert_os_alloc(len);
++    if (!out) return none();
++    uint32_t n32 = (uint32_t)n, il = (uint32_t)ids.length;
++    memcpy(out, &n32, 4);
++    memcpy(out + 4, &il, 4);
++    memcpy(out + 8, ids.bytes, ids.length);
++    uint8_t *p = out + head;
++    memcpy(p, created, n * 8); p += n * 8;
++    memcpy(p, modified, n * 8); p += n * 8;
++    memcpy(p, lat, n * 4); p += n * 4;
++    memcpy(p, lon, n * 4); p += n * 4;
++    memcpy(p, alt, n * 4); p += n * 4;
++    memcpy(p, w, n * 4); p += n * 4;
++    memcpy(p, h, n * 4); p += n * 4;
++    memcpy(p, dur, n * 4); p += n * 4;
++    memcpy(p, fl, n * 4);
++    free(created); free(modified); free(lat); free(lon); free(alt); free(dur); free(w); free(h); free(fl);
++    ensure_lock();
++    [g_lock lock];
++    g_assets = r;
++    [g_lock unlock];
++    return (trp_bytes){ out, len };
++  }
++}
++
++// -------------------------------------------------------------------------------------- albums
++
++/** Albums with their members as indices into the snapshot: JSON [{id, title, kind, subtype, count,
++ *  start, end, offset}] in *json; the result is the members, u32, album after album (`offset`, `count`). */
++trp_bytes trp_albums(char **json) {
++  *json = NULL;
++  @autoreleasepool {
++    ensure_lock();
++    [g_lock lock];
++    PHFetchResult *snap = g_assets;
++    [g_lock unlock];
++    if (!snap) return none();
++    NSMutableDictionary<NSString *, NSNumber *> *index = [NSMutableDictionary dictionaryWithCapacity:snap.count];
++    [snap enumerateObjectsUsingBlock:^(PHAsset *a, NSUInteger i, BOOL *stop) { index[a.localIdentifier] = @(i); }];
++    NSMutableArray *list = [NSMutableArray array];
++    NSMutableData *members = [NSMutableData data];
++    void (^add)(PHAssetCollection *, NSString *) = ^(PHAssetCollection *c, NSString *kind) {
++      @autoreleasepool {
++        PHFetchOptions *fo = [PHFetchOptions new];
++        fo.includeHiddenAssets = YES;
++        PHFetchResult<PHAsset *> *in = [PHAsset fetchAssetsInAssetCollection:c options:fo];
++        if (in.count == 0) return;
++        NSUInteger offset = members.length / 4;
++        __block uint32_t cnt = 0;
++        [in enumerateObjectsUsingBlock:^(PHAsset *a, NSUInteger i, BOOL *stop) {
++          NSNumber *x = index[a.localIdentifier];
++          if (!x) return;
++          uint32_t v = x.unsignedIntValue;
++          [members appendBytes:&v length:4];
++          cnt++;
++        }];
++        if (cnt == 0) return;
++        [list addObject:@{
++          @"id": c.localIdentifier, @"title": c.localizedTitle ?: @"", @"kind": kind,
++          @"subtype": @(c.assetCollectionSubtype), @"count": @(cnt), @"offset": @(offset),
++          @"start": c.startDate ? @(c.startDate.timeIntervalSince1970 * 1000.0) : [NSNull null],
++          @"end": c.endDate ? @(c.endDate.timeIntervalSince1970 * 1000.0) : [NSNull null],
++        }];
++      }
++    };
++    struct { PHAssetCollectionType type; PHAssetCollectionSubtype sub; const char *kind; } groups[] = {
++      { PHAssetCollectionTypeAlbum, PHAssetCollectionSubtypeAlbumRegular, "album" },
++      { PHAssetCollectionTypeAlbum, PHAssetCollectionSubtypeAlbumSyncedAlbum, "synced" },
++      { PHAssetCollectionTypeAlbum, PHAssetCollectionSubtypeAlbumCloudShared, "shared" },
++      { PHAssetCollectionTypeSmartAlbum, PHAssetCollectionSubtypeAny, "smart" },
++    };
++    for (size_t g = 0; g < sizeof groups / sizeof groups[0]; g++) {
++      PHFetchResult<PHAssetCollection *> *cs = [PHAssetCollection fetchAssetCollectionsWithType:groups[g].type subtype:groups[g].sub options:nil];
++      NSString *kind = @(groups[g].kind);
++      [cs enumerateObjectsUsingBlock:^(PHAssetCollection *c, NSUInteger i, BOOL *stop) {
++        // "Recents" and "Recently Saved" are the whole library again
++        if (c.assetCollectionSubtype == PHAssetCollectionSubtypeSmartAlbumUserLibrary) return;
++        if (c.assetCollectionSubtype == PHAssetCollectionSubtypeSmartAlbumAllHidden) return;
++        add(c, kind);
++      }];
++    }
++    *json = dup_json(list);
++    uint8_t *out = threert_os_alloc(members.length ? members.length : 4);
++    memcpy(out, members.bytes, members.length);
++    return (trp_bytes){ out, members.length };
++  }
++}
++
++// ------------------------------------------------------------------------------------ pictures
++
++static CGColorSpaceRef srgb(void) {
++  static CGColorSpaceRef cs;
++  static dispatch_once_t once;
++  dispatch_once(&once, ^{ cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB); });
++  return cs;
++}
++
++/** One picture of `a`, close to `target` px (aspect fill when `crop`). Retained; NULL on failure.
++ *  `token` (non-zero) receives iCloud download progress. */
++static CGImageRef request_cg_progress(PHAsset *a, CGSize target, BOOL crop, BOOL network, BOOL exact, uint64_t token) {
++  __block CGImageRef cg = NULL;
++  PHImageRequestOptions *o = [PHImageRequestOptions new];
++  o.synchronous = YES;
++  o.deliveryMode = PHImageRequestOptionsDeliveryModeHighQualityFormat;
++  o.resizeMode = exact ? PHImageRequestOptionsResizeModeExact : PHImageRequestOptionsResizeModeFast;
++  o.networkAccessAllowed = network;
++  o.version = PHImageRequestOptionsVersionCurrent;
++  if (token && network) {
++    o.progressHandler = ^(double progress, NSError *error, BOOL *stop, NSDictionary *info) { threert_os_progress(token, progress); };
++  }
++  [[PHImageManager defaultManager] requestImageForAsset:a targetSize:target
++                                            contentMode:crop ? PHImageContentModeAspectFill : PHImageContentModeAspectFit
++                                                options:o resultHandler:^(PlatformImage *img, NSDictionary *info) {
++    if (img && !cg) {
++      CGImageRef c = cg_of(img);
++      if (c) cg = CGImageRetain(c);
++    }
++  }];
++  return cg;
++}
++
++static CGImageRef request_cg(PHAsset *a, CGSize target, BOOL crop, BOOL network, BOOL exact) {
++  return request_cg_progress(a, target, crop, network, exact, 0);
++}
++
++/** Draw `img` into the w×h cell at `px` (row stride `stride` bytes): aspect fill (centred crop) or
++ *  aspect fit (centred, the rest transparent). */
++static void draw_cell(CGImageRef img, uint8_t *px, size_t w, size_t h, size_t stride, BOOL crop) {
++  CGContextRef ctx = CGBitmapContextCreate(px, w, h, 8, stride, srgb(), (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
++  if (!ctx) return;
++  CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
++  double iw = CGImageGetWidth(img), ih = CGImageGetHeight(img);
++  double s = crop ? fmax(w / iw, h / ih) : fmin(w / iw, h / ih);
++  double dw = iw * s, dh = ih * s;
++  CGContextDrawImage(ctx, CGRectMake((w - dw) / 2, (h - dh) / 2, dw, dh), img);
++  CGContextRelease(ctx);
++}
++
++/** Many pictures into one atlas: `cols` columns of `cell`×`cell` px, row-major. missing[k] = 1
++ *  where asset idx[k] gave no picture (its cell stays transparent). */
++trp_bytes trp_atlas(const uint32_t *idx, uint32_t n, uint32_t cell, uint32_t cols, int crop, int network,
++                    uint32_t *ow, uint32_t *oh, uint8_t *missing) {
++  *ow = *oh = 0;
++  if (n == 0 || cell == 0 || cols == 0) return none();
++  if (cols > n) cols = n;
++  uint32_t rows = (n + cols - 1) / cols;
++  size_t W = (size_t)cols * cell, H = (size_t)rows * cell;
++  if (W > 16384 || H > 16384) return none();
++  uint8_t *px = threert_os_alloc(W * H * 4);
++  if (!px) return none();
++  CGSize target = CGSizeMake(cell, cell);
++  dispatch_apply(n, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t k) {
++    @autoreleasepool {
++      PHAsset *a = asset_at(idx[k]);
++      CGImageRef img = a ? request_cg(a, target, crop != 0, NO, NO) : NULL;
++      if (!img && a && network) img = request_cg(a, target, crop != 0, YES, NO);
++      if (!img) { missing[k] = 1; return; }
++      size_t col = k % cols, row = k / cols;
++      draw_cell(img, px + (row * cell * W + col * cell) * 4, cell, cell, W * 4, crop != 0);
++      CGImageRelease(img);
++    }
++  });
++  *ow = (uint32_t)W;
++  *oh = (uint32_t)H;
++  return (trp_bytes){ px, W * H * 4 };
++}
++
++/** One picture, its longest side at most `max_size` (never above the asset's own size), or a
++ *  `max_size` square when `square`. */
++trp_bytes trp_image(uint32_t index, uint32_t max_size, int square, int network, uint64_t progress, uint32_t *ow, uint32_t *oh) {
++  *ow = *oh = 0;
++  @autoreleasepool {
++    PHAsset *a = asset_at(index);
++    if (!a || max_size == 0) return none();
++    double aw = a.pixelWidth ? a.pixelWidth : max_size, ah = a.pixelHeight ? a.pixelHeight : max_size;
++    size_t w, h;
++    if (square) {
++      w = h = max_size;
++    } else {
++      double s = fmin(1.0, max_size / fmax(aw, ah));
++      w = (size_t)fmax(1, round(aw * s));
++      h = (size_t)fmax(1, round(ah * s));
++    }
++    CGImageRef img = request_cg(a, CGSizeMake(w, h), square != 0, NO, YES);
++    if (!img && network) img = request_cg_progress(a, CGSizeMake(w, h), square != 0, YES, YES, progress);
++    // offline: the best picture this Mac keeps (a preview when the original is only in iCloud):
++    // ask for smaller sizes until the local preview answers
++    for (double side = 1536; !img && !network && side >= 256; side /= 2) {
++      double s = fmin(1.0, side / fmax(w, h));
++      img = request_cg(a, CGSizeMake(fmax(1, round(w * s)), fmax(1, round(h * s))), square != 0, NO, NO);
++    }
++    if (!img) return none();
++    if (!square) {
++      // the picture may come back with a different aspect (an edit's crop): follow it
++      double iw = CGImageGetWidth(img), ih = CGImageGetHeight(img);
++      double s = fmin(1.0, max_size / fmax(iw, ih));
++      w = (size_t)fmax(1, round(iw * s));
++      h = (size_t)fmax(1, round(ih * s));
++    }
++    uint8_t *px = threert_os_alloc(w * h * 4);
++    if (!px) { CGImageRelease(img); return none(); }
++    draw_cell(img, px, w, h, w * 4, square != 0);
++    CGImageRelease(img);
++    *ow = (uint32_t)w;
++    *oh = (uint32_t)h;
++    return (trp_bytes){ px, w * h * 4 };
++  }
++}
++
++// ------------------------------------------------------------------------- the original file
++
++static NSLock *g_orig_lock;
++static uint32_t g_orig_index = UINT32_MAX;
++static NSData *g_orig_data;
++static NSString *g_orig_id;
++
++static PHAssetResource *resource_of(PHAsset *a, PHAssetResourceType want) {
++  for (PHAssetResource *r in [PHAssetResource assetResourcesForAsset:a])
++    if (r.type == want) return r;
++  return nil;
++}
++
++static NSData *resource_data(PHAssetResource *r, BOOL network) {
++  PHAssetResourceRequestOptions *o = [PHAssetResourceRequestOptions new];
++  o.networkAccessAllowed = network;
++  NSMutableData *data = [NSMutableData data];
++  NSLock *l = [NSLock new];
++  dispatch_semaphore_t s = dispatch_semaphore_create(0);
++  __block BOOL ok = NO;
++  [[PHAssetResourceManager defaultManager] requestDataForAssetResource:r options:o dataReceivedHandler:^(NSData *chunk) {
++    [l lock];
++    [data appendData:chunk];
++    [l unlock];
++  } completionHandler:^(NSError *err) {
++    ok = err == nil;
++    dispatch_semaphore_signal(s);
++  }];
++  dispatch_semaphore_wait(s, dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC));
++  return ok ? data : nil;
++}
++
++/** The original photo file's bytes (the last one is kept: depth, then its mattes, read it once). */
++static NSData *original_data(uint32_t index, BOOL network) {
++  static dispatch_once_t once;
++  dispatch_once(&once, ^{ g_orig_lock = [NSLock new]; });
++  PHAsset *a = asset_at(index);
++  if (!a) return nil;
++  [g_orig_lock lock];
++  if (g_orig_index == index && [g_orig_id isEqualToString:a.localIdentifier]) {
++    NSData *d = g_orig_data;
++    [g_orig_lock unlock];
++    return d;
++  }
++  [g_orig_lock unlock];
++  PHAssetResource *r = resource_of(a, PHAssetResourceTypePhoto);
++  if (!r) r = resource_of(a, PHAssetResourceTypeFullSizePhoto);
++  if (!r) return nil;
++  NSData *d = resource_data(r, network);
++  if (!d) return nil;
++  [g_orig_lock lock];
++  g_orig_index = index;
++  g_orig_id = a.localIdentifier;
++  g_orig_data = d;
++  [g_orig_lock unlock];
++  return d;
++}
++
++static CIContext *raw_context(void) {
++  static CIContext *ctx;
++  static dispatch_once_t once;
++  dispatch_once(&once, ^{
++    ctx = [CIContext contextWithOptions:@{ kCIContextWorkingColorSpace: [NSNull null], kCIContextOutputColorSpace: [NSNull null] }];
++  });
++  return ctx;
++}
++
++/** Disparity (1 = nearest, 0 = farthest after normalising), oriented like the photo:
++ *  f32 w×h, rows top-down. *info: JSON {kind, min, max, photoWidth, photoHeight, mattes: [...]}. */
++trp_bytes trp_depth(uint32_t index, int network, uint32_t *ow, uint32_t *oh, char **info) {
++  *ow = *oh = 0;
++  *info = NULL;
++  @autoreleasepool {
++    NSData *data = original_data(index, network != 0);
++    if (!data) return none();
++    NSString *kind = @"disparity";
++    CIImage *d = [CIImage imageWithData:data options:@{ kCIImageAuxiliaryDisparity: @YES, kCIImageApplyOrientationProperty: @YES }];
++    if (!d) {
++      d = [CIImage imageWithData:data options:@{ kCIImageAuxiliaryDepth: @YES, kCIImageApplyOrientationProperty: @YES }];
++      kind = @"depth";
++    }
++    if (!d) return none();
++    CGRect ext = d.extent;
++    size_t w = (size_t)ext.size.width, h = (size_t)ext.size.height;
++    if (w == 0 || h == 0) return none();
++    float *buf = (float *)threert_os_alloc(w * h * 4);
++    if (!buf) return none();
++    [raw_context() render:d toBitmap:buf rowBytes:w * 4 bounds:ext format:kCIFormatRf colorSpace:nil];
++    if ([kind isEqualToString:@"depth"]) {
++      for (size_t i = 0; i < w * h; i++) buf[i] = buf[i] > 0 && isfinite(buf[i]) ? 1.0f / buf[i] : NAN;
++    }
++    float lo = INFINITY, hi = -INFINITY;
++    for (size_t i = 0; i < w * h; i++) {
++      if (!isfinite(buf[i])) continue;
++      if (buf[i] < lo) lo = buf[i];
++      if (buf[i] > hi) hi = buf[i];
++    }
++    float span = hi > lo ? hi - lo : 1;
++    for (size_t i = 0; i < w * h; i++) buf[i] = isfinite(buf[i]) ? (buf[i] - lo) / span : 0;
++    NSMutableArray *mattes = [NSMutableArray array];
++    CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
++    size_t pw = 0, ph = 0;
++    if (src) {
++      struct { CFStringRef type; const char *name; } aux[] = {
++        { kCGImageAuxiliaryDataTypePortraitEffectsMatte, "person" },
++        { kCGImageAuxiliaryDataTypeSemanticSegmentationHairMatte, "hair" },
++        { kCGImageAuxiliaryDataTypeSemanticSegmentationSkinMatte, "skin" },
++        { kCGImageAuxiliaryDataTypeSemanticSegmentationTeethMatte, "teeth" },
++        { kCGImageAuxiliaryDataTypeSemanticSegmentationGlassesMatte, "glasses" },
++        { kCGImageAuxiliaryDataTypeSemanticSegmentationSkyMatte, "sky" },
++      };
++      for (size_t i = 0; i < sizeof aux / sizeof aux[0]; i++) {
++        CFDictionaryRef dict = CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, aux[i].type);
++        if (dict) { [mattes addObject:@(aux[i].name)]; CFRelease(dict); }
++      }
++      NSDictionary *p = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, 0, NULL));
++      pw = [p[(id)kCGImagePropertyPixelWidth] unsignedLongValue];
++      ph = [p[(id)kCGImagePropertyPixelHeight] unsignedLongValue];
++      int orient = [p[(id)kCGImagePropertyOrientation] intValue];
++      if (orient >= 5 && orient <= 8) { size_t t = pw; pw = ph; ph = t; }
++      CFRelease(src);
++    }
++    *info = dup_json(@{ @"kind": kind, @"min": @(lo), @"max": @(hi), @"photoWidth": @(pw), @"photoHeight": @(ph), @"mattes": mattes });
++    *ow = (uint32_t)w;
++    *oh = (uint32_t)h;
++    return (trp_bytes){ (uint8_t *)buf, w * h * 4 };
++  }
++}
++
++/** A matte of the original photo ("person", "hair", "skin", "teeth", "glasses", "sky"), oriented
++ *  like the photo: u8 w×h (255 = inside), rows top-down. */
++trp_bytes trp_matte(uint32_t index, const char *name, int network, uint32_t *ow, uint32_t *oh) {
++  *ow = *oh = 0;
++  @autoreleasepool {
++    NSData *data = original_data(index, network != 0);
++    if (!data) return none();
++    NSString *n = @(name);
++    NSString *key = [n isEqualToString:@"person"] ? kCIImageAuxiliaryPortraitEffectsMatte
++                  : [n isEqualToString:@"hair"] ? kCIImageAuxiliarySemanticSegmentationHairMatte
++                  : [n isEqualToString:@"skin"] ? kCIImageAuxiliarySemanticSegmentationSkinMatte
++                  : [n isEqualToString:@"teeth"] ? kCIImageAuxiliarySemanticSegmentationTeethMatte
++                  : [n isEqualToString:@"glasses"] ? kCIImageAuxiliarySemanticSegmentationGlassesMatte
++                  : [n isEqualToString:@"sky"] ? kCIImageAuxiliarySemanticSegmentationSkyMatte : nil;
++    if (!key) return none();
++    CIImage *m = [CIImage imageWithData:data options:@{ key: @YES, kCIImageApplyOrientationProperty: @YES }];
++    if (!m) return none();
++    CGRect ext = m.extent;
++    size_t w = (size_t)ext.size.width, h = (size_t)ext.size.height;
++    if (w == 0 || h == 0) return none();
++    uint8_t *buf = threert_os_alloc(w * h);
++    if (!buf) return none();
++    [raw_context() render:m toBitmap:buf rowBytes:w bounds:ext format:kCIFormatR8 colorSpace:nil];
++    *ow = (uint32_t)w;
++    *oh = (uint32_t)h;
++    return (trp_bytes){ buf, w * h };
++  }
++}
++
++/** The original file's camera facts: JSON {camera, lens, focalLength, focalLength35, aperture,
++ *  exposure, iso, heading, speed, altitude, uti, width, height, orientation, auxiliary: [...],
++ *  filename}. Reads (and may download) the original. */
++char *trp_metadata(uint32_t index, int network) {
++  @autoreleasepool {
++    PHAsset *a = asset_at(index);
++    if (!a) return NULL;
++    NSMutableDictionary *m = [NSMutableDictionary dictionary];
++    PHAssetResource *r = resource_of(a, a.mediaType == PHAssetMediaTypeVideo ? PHAssetResourceTypeVideo : PHAssetResourceTypePhoto);
++    if (r) m[@"filename"] = r.originalFilename ?: @"";
++    if (a.mediaType != PHAssetMediaTypeImage) return dup_json(m);
++    NSData *data = original_data(index, network != 0);
++    if (!data) return dup_json(m);
++    CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
++    if (!src) return dup_json(m);
++    m[@"uti"] = (__bridge NSString *)CGImageSourceGetType(src) ?: @"";
++    NSDictionary *p = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, 0, NULL));
++    NSDictionary *tiff = p[(id)kCGImagePropertyTIFFDictionary], *exif = p[(id)kCGImagePropertyExifDictionary];
++    NSDictionary *gps = p[(id)kCGImagePropertyGPSDictionary];
++    NSString *make = tiff[(id)kCGImagePropertyTIFFMake], *model = tiff[(id)kCGImagePropertyTIFFModel];
++    if (model) m[@"camera"] = make && ![model hasPrefix:make] ? [NSString stringWithFormat:@"%@ %@", make, model] : model;
++    if (exif[(id)kCGImagePropertyExifLensModel]) m[@"lens"] = exif[(id)kCGImagePropertyExifLensModel];
++    if (exif[(id)kCGImagePropertyExifFocalLength]) m[@"focalLength"] = exif[(id)kCGImagePropertyExifFocalLength];
++    if (exif[(id)kCGImagePropertyExifFocalLenIn35mmFilm]) m[@"focalLength35"] = exif[(id)kCGImagePropertyExifFocalLenIn35mmFilm];
++    if (exif[(id)kCGImagePropertyExifFNumber]) m[@"aperture"] = exif[(id)kCGImagePropertyExifFNumber];
++    if (exif[(id)kCGImagePropertyExifExposureTime]) m[@"exposure"] = exif[(id)kCGImagePropertyExifExposureTime];
++    NSArray *iso = exif[(id)kCGImagePropertyExifISOSpeedRatings];
++    if (iso.count) m[@"iso"] = iso[0];
++    if (gps[(id)kCGImagePropertyGPSImgDirection]) m[@"heading"] = gps[(id)kCGImagePropertyGPSImgDirection];
++    if (gps[(id)kCGImagePropertyGPSSpeed]) m[@"speed"] = gps[(id)kCGImagePropertyGPSSpeed];
++    if (gps[(id)kCGImagePropertyGPSAltitude]) m[@"altitude"] = gps[(id)kCGImagePropertyGPSAltitude];
++    m[@"width"] = p[(id)kCGImagePropertyPixelWidth] ?: @0;
++    m[@"height"] = p[(id)kCGImagePropertyPixelHeight] ?: @0;
++    m[@"orientation"] = p[(id)kCGImagePropertyOrientation] ?: @1;
++    NSMutableArray *aux = [NSMutableArray array];
++    struct { CFStringRef type; const char *name; } kinds[] = {
++      { kCGImageAuxiliaryDataTypeDisparity, "disparity" }, { kCGImageAuxiliaryDataTypeDepth, "depth" },
++      { kCGImageAuxiliaryDataTypePortraitEffectsMatte, "person" }, { kCGImageAuxiliaryDataTypeHDRGainMap, "hdrGainMap" },
++      { kCGImageAuxiliaryDataTypeSemanticSegmentationSkyMatte, "sky" },
++    };
++    for (size_t i = 0; i < sizeof kinds / sizeof kinds[0]; i++) {
++      CFDictionaryRef d = CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kinds[i].type);
++      if (d) { [aux addObject:@(kinds[i].name)]; CFRelease(d); }
++    }
++    if (@available(macOS 15.0, iOS 18.0, *)) {
++      CFDictionaryRef d = CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kCGImageAuxiliaryDataTypeISOGainMap);
++      if (d) { [aux addObject:@"isoGainMap"]; CFRelease(d); }
++    }
++    m[@"auxiliary"] = aux;
++    m[@"images"] = @(CGImageSourceGetCount(src));
++    CFRelease(src);
++    return dup_json(m);
++  }
++}
++
++// ------------------------------------------------------------------------- frames (Live, video)
++
++/** Frames of a Live Photo's movie (`video` = 0) or of a video asset (`video` = 1) from `start` s at
++ *  `fps`, at most `max_frames`, longest side <= max_size: RGBA w×h per frame, frame after frame.
++ *  *info: JSON {fps, duration, count, still} (`still`: the frame nearest the Live Photo's key photo). */
++trp_bytes trp_frames(uint32_t index, int video, uint32_t max_size, float fps, float start, uint32_t max_frames, int network,
++                     uint32_t *ow, uint32_t *oh, uint32_t *count, char **info) {
++  *ow = *oh = *count = 0;
++  *info = NULL;
++  @autoreleasepool {
++    PHAsset *a = asset_at(index);
++    if (!a || fps <= 0 || max_frames == 0) return none();
++    AVAsset *movie = nil;
++    NSURL *tmp = nil;
++    if (video) {
++      PHVideoRequestOptions *o = [PHVideoRequestOptions new];
++      o.networkAccessAllowed = network;
++      o.version = PHVideoRequestOptionsVersionCurrent;
++      o.deliveryMode = PHVideoRequestOptionsDeliveryModeAutomatic;
++      dispatch_semaphore_t s = dispatch_semaphore_create(0);
++      __block AVAsset *got = nil;
++      [[PHImageManager defaultManager] requestAVAssetForVideo:a options:o resultHandler:^(AVAsset *av, AVAudioMix *mix, NSDictionary *inf) {
++        got = av;
++        dispatch_semaphore_signal(s);
++      }];
++      dispatch_semaphore_wait(s, dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC));
++      movie = got;
++    } else {
++      PHAssetResource *r = resource_of(a, PHAssetResourceTypeFullSizePairedVideo);
++      if (!r) r = resource_of(a, PHAssetResourceTypePairedVideo);
++      if (!r) return none();
++      tmp = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:
++                                     [NSString stringWithFormat:@"threert-live-%@.mov", [NSUUID UUID].UUIDString]]];
++      PHAssetResourceRequestOptions *o = [PHAssetResourceRequestOptions new];
++      o.networkAccessAllowed = network;
++      dispatch_semaphore_t s = dispatch_semaphore_create(0);
++      __block BOOL ok = NO;
++      [[PHAssetResourceManager defaultManager] writeDataForAssetResource:r toFile:tmp options:o completionHandler:^(NSError *err) {
++        ok = err == nil;
++        dispatch_semaphore_signal(s);
++      }];
++      dispatch_semaphore_wait(s, dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC));
++      if (ok) movie = [AVURLAsset URLAssetWithURL:tmp options:nil];
++    }
++    if (!movie) {
++      if (tmp) [[NSFileManager defaultManager] removeItemAtURL:tmp error:nil];
++      return none();
++    }
++    double duration = CMTimeGetSeconds(movie.duration);
++    if (!isfinite(duration) || duration <= 0) duration = a.duration;
++    AVAssetImageGenerator *gen = [AVAssetImageGenerator assetImageGeneratorWithAsset:movie];
++    gen.appliesPreferredTrackTransform = YES;
++    gen.maximumSize = CGSizeMake(max_size, max_size);
++    gen.requestedTimeToleranceBefore = CMTimeMake(1, 120);
++    gen.requestedTimeToleranceAfter = CMTimeMake(1, 120);
++    double span = fmax(0, duration - start);
++    uint32_t n = (uint32_t)fmin(max_frames, fmax(1, floor(span * fps)));
++    uint8_t *px = NULL;
++    size_t w = 0, h = 0, have = 0;
++    for (uint32_t i = 0; i < n; i++) {
++      @autoreleasepool {
++        CMTime t = CMTimeMakeWithSeconds(start + i / fps, 600);
++        CGImageRef img = [gen copyCGImageAtTime:t actualTime:NULL error:NULL];
++        if (!img) continue;
++        if (!px) {
++          double iw = CGImageGetWidth(img), ih = CGImageGetHeight(img);
++          double s = fmin(1.0, max_size / fmax(iw, ih));
++          w = (size_t)fmax(1, round(iw * s));
++          h = (size_t)fmax(1, round(ih * s));
++          px = threert_os_alloc(w * h * 4 * n);
++          if (!px) { CGImageRelease(img); break; }
++        }
++        draw_cell(img, px + have * w * h * 4, w, h, w * 4, NO);
++        have++;
++        CGImageRelease(img);
++      }
++    }
++    if (tmp) [[NSFileManager defaultManager] removeItemAtURL:tmp error:nil];
++    if (!px || have == 0) return none();
++    // a Live Photo's key photo sits near 1.5 s into its ~3 s movie
++    double still = video ? 0 : fmin(have - 1, round(fmax(0, fmin(duration, 1.5) - start) * fps));
++    *info = dup_json(@{ @"fps": @(fps), @"duration": @(duration), @"count": @(have), @"still": @(still) });
++    *ow = (uint32_t)w;
++    *oh = (uint32_t)h;
++    *count = (uint32_t)have;
++    return (trp_bytes){ px, w * h * 4 * n };
++  }
++}
++
++// ----------------------------------------------------------------------------------- analysis
++
++enum { A_LABELS = 1, A_AESTHETICS = 2, A_FEATURE = 4, A_FACES = 8, A_COLOR = 16, A_SALIENCY = 32, A_HORIZON = 64 };
++
++/** Vision on each asset's `size` px picture (local pictures first, iCloud if `network`). Layout,
++ *  columns of n: f32 aesthetics, u8 utility (pad to 4), u16 faces (pad to 4), f32 faceArea,
++ *  f32×3 colour, f32×48 palette (4×4 sRGB), f32×4 saliency box, f32 horizon, u8 ok (pad to 4),
++ *  then f32×dim feature prints (*dim). *labels: JSON [[[id, confidence]...] per asset]. */
++trp_bytes trp_analyze(const uint32_t *idx, uint32_t n, uint32_t mask, uint32_t size, int network, uint32_t *dim, char **labels) {
++  *dim = 0;
++  *labels = NULL;
++  if (n == 0) return none();
++  // feature print size: ask Vision once
++  uint32_t fdim = 0;
++  if (mask & A_FEATURE) fdim = 768;
++  size_t pad4 = (n + 3) & ~(size_t)3;
++  size_t len = n * 4 + pad4 + pad4 * 2 + n * 4 + n * 12 + n * 192 + n * 16 + n * 4 + pad4 + (size_t)n * fdim * 4;
++  uint8_t *out = threert_os_alloc(len);
++  if (!out) return none();
++  float *aest = (float *)out;
++  uint8_t *util = out + n * 4;
++  uint16_t *faces = (uint16_t *)(util + pad4);
++  float *farea = (float *)((uint8_t *)faces + pad4 * 2);
++  float *color = farea + n;
++  float *palette = color + n * 3;
++  float *sal = palette + n * 48;
++  float *horizon = sal + n * 4;
++  uint8_t *okv = (uint8_t *)(horizon + n);
++  float *feat = (float *)(okv + pad4);
++  NSMutableArray *labs = [NSMutableArray arrayWithCapacity:n];
++  for (uint32_t i = 0; i < n; i++) [labs addObject:@[]];
++  NSLock *l = [NSLock new];
++  __block _Atomic uint32_t realDim = 0;
++  // every analyze call shares eight lanes on its own queue: the waiting happens on the caller's
++  // (worker) thread, so concurrent calls queue up instead of starving GCD's global pool
++  static dispatch_queue_t q;
++  static dispatch_semaphore_t lanes;
++  static dispatch_once_t once;
++  dispatch_once(&once, ^{
++    q = dispatch_queue_create("threert.photos.analyze", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_CONCURRENT, QOS_CLASS_UTILITY, 0));
++    lanes = dispatch_semaphore_create(8);
++  });
++  dispatch_group_t g = dispatch_group_create();
++  for (uint32_t k = 0; k < n; k++) {
++    dispatch_semaphore_wait(lanes, DISPATCH_TIME_FOREVER);
++    dispatch_group_async(g, q, ^{
++      @autoreleasepool {
++        aest[k] = NAN;
++        horizon[k] = NAN;
++        PHAsset *a = asset_at(idx[k]);
++        CGImageRef img = a ? request_cg(a, CGSizeMake(size, size), NO, NO, NO) : NULL;
++        if (!img && a && network) img = request_cg(a, CGSizeMake(size, size), NO, YES, NO);
++        if (!img) { dispatch_semaphore_signal(lanes); return; }
++        okv[k] = 1;
++        if (mask & A_COLOR) {
++          uint8_t px[4 * 4 * 4] = { 0 };
++          CGContextRef c = CGBitmapContextCreate(px, 4, 4, 8, 16, srgb(), (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
++          CGContextSetInterpolationQuality(c, kCGInterpolationMedium);
++          CGContextDrawImage(c, CGRectMake(0, 0, 4, 4), img);
++          CGContextRelease(c);
++          double s[3] = { 0, 0, 0 };
++          for (int j = 0; j < 16; j++)
++            for (int ch = 0; ch < 3; ch++) {
++              palette[k * 48 + j * 3 + ch] = px[j * 4 + ch] / 255.0f;
++              s[ch] += px[j * 4 + ch] / 255.0;
++            }
++          for (int ch = 0; ch < 3; ch++) color[k * 3 + ch] = (float)(s[ch] / 16);
++        }
++        NSMutableArray<VNRequest *> *reqs = [NSMutableArray array];
++        VNClassifyImageRequest *classify = nil;
++        VNDetectFaceRectanglesRequest *face = nil;
++        VNGenerateImageFeaturePrintRequest *fp = nil;
++        VNGenerateAttentionBasedSaliencyImageRequest *salr = nil;
++        VNDetectHorizonRequest *hor = nil;
++        VNRequest *aes = nil;
++        if (mask & A_LABELS) [reqs addObject:(classify = [VNClassifyImageRequest new])];
++        if (mask & A_FACES) [reqs addObject:(face = [VNDetectFaceRectanglesRequest new])];
++        if (mask & A_FEATURE) {
++          fp = [VNGenerateImageFeaturePrintRequest new];
++          if (@available(macOS 14.0, iOS 17.0, *)) fp.revision = VNGenerateImageFeaturePrintRequestRevision2;
++          [reqs addObject:fp];
++        }
++        if (mask & A_SALIENCY) [reqs addObject:(salr = [VNGenerateAttentionBasedSaliencyImageRequest new])];
++        if (mask & A_HORIZON) [reqs addObject:(hor = [VNDetectHorizonRequest new])];
++        if (mask & A_AESTHETICS) {
++          if (@available(macOS 15.0, iOS 18.0, *)) [reqs addObject:(aes = [VNCalculateImageAestheticsScoresRequest new])];
++        }
++        if (reqs.count) {
++          VNImageRequestHandler *h = [[VNImageRequestHandler alloc] initWithCGImage:img options:@{}];
++          [h performRequests:reqs error:nil];
++        }
++        if (classify) {
++          NSMutableArray *top = [NSMutableArray array];
++          for (VNClassificationObservation *o in classify.results) {
++            if (o.confidence < 0.3) continue;
++            [top addObject:@[ o.identifier, @(round(o.confidence * 1000) / 1000) ]];
++            if (top.count == 6) break;
++          }
++          [l lock];
++          labs[k] = top;
++          [l unlock];
++        }
++        if (face) {
++          double area = 0;
++          for (VNFaceObservation *o in face.results) area += o.boundingBox.size.width * o.boundingBox.size.height;
++          faces[k] = (uint16_t)MIN(face.results.count, 65535);
++          farea[k] = (float)area;
++        }
++        if (fp && fp.results.count) {
++          VNFeaturePrintObservation *o = fp.results.firstObject;
++          uint32_t d = (uint32_t)o.elementCount;
++          uint32_t expect = 0;
++          atomic_compare_exchange_strong(&realDim, &expect, d);
++          if (o.elementType == VNElementTypeFloat && d <= fdim) memcpy(feat + (size_t)k * fdim, o.data.bytes, d * 4);
++          else if (o.elementType == VNElementTypeDouble) {
++            const double *src = o.data.bytes;
++            for (uint32_t j = 0; j < d && j < fdim; j++) feat[(size_t)k * fdim + j] = (float)src[j];
++          }
++        }
++        if (salr && salr.results.count) {
++          VNSaliencyImageObservation *o = salr.results.firstObject;
++          CGRect u = CGRectNull;
++          for (VNRectangleObservation *r in o.salientObjects) u = CGRectUnion(u, r.boundingBox);
++          if (!CGRectIsNull(u)) {
++            // Vision's origin is bottom-left: report top-left
++            sal[k * 4 + 0] = u.origin.x;
++            sal[k * 4 + 1] = 1 - u.origin.y - u.size.height;
++            sal[k * 4 + 2] = u.size.width;
++            sal[k * 4 + 3] = u.size.height;
++          }
++        }
++        if (hor && hor.results.count) horizon[k] = (float)hor.results.firstObject.angle;
++        if (aes) {
++          if (@available(macOS 15.0, iOS 18.0, *)) {
++            VNImageAestheticsScoresObservation *o = ((VNCalculateImageAestheticsScoresRequest *)aes).results.firstObject;
++            if (o) {
++              aest[k] = o.overallScore;
++              util[k] = o.isUtility ? 1 : 0;
++            }
++          }
++        }
++        CGImageRelease(img);
++        dispatch_semaphore_signal(lanes);
++      }
++    });
++  }
++  dispatch_group_wait(g, DISPATCH_TIME_FOREVER);
++  *dim = (mask & A_FEATURE) ? fdim : 0;
++  (void)realDim;
++  if (mask & A_LABELS) *labels = dup_json(labs);
++  return (trp_bytes){ out, len };
++}
+diff --git a/runtime/crates/os/src/photos.rs b/runtime/crates/os/src/photos.rs
+new file mode 100644
+index 0000000..160bccd
+--- /dev/null
++++ b/runtime/crates/os/src/photos.rs
+@@ -0,0 +1,452 @@
++//! `__native.os.photos`: the user's photo library (feature `photos`; Apple platforms through
++//! PhotoKit, see `photos.m`). Every call that touches the library runs on a worker thread
++//! (`rt::spawn`) and answers on the main thread. Pixels become Canvas 2D images (so the page gets
++//! `ImageBitmap`s) and columns become ArrayBuffers, both adopting the native allocation.
++//!
++//! Indices name assets of the snapshot the last `library` call took. The contract is
++//! `interface NativePhotos` in `runtime/js/native.d.ts`; the page-facing API is
++//! `ThreeRT.os.photos` (`runtime/js/os.ts`).
++
++use std::cell::{Cell, RefCell};
++use std::collections::HashMap;
++use std::ffi::{c_char, c_void, CStr, CString};
++
++use jsc::{Ctx, Persistent, TypedArrayType, Value};
++
++#[repr(C)]
++struct Bytes {
++    data: *mut u8,
++    len: usize,
++}
++
++unsafe extern "C" {
++    fn trp_access() -> i32;
++    fn trp_request_access() -> i32;
++    fn trp_library(include_hidden: i32) -> Bytes;
++    fn trp_albums(json: *mut *mut c_char) -> Bytes;
++    fn trp_atlas(idx: *const u32, n: u32, cell: u32, cols: u32, crop: i32, network: i32, w: *mut u32, h: *mut u32, missing: *mut u8) -> Bytes;
++    fn trp_image(index: u32, max: u32, square: i32, network: i32, progress: u64, w: *mut u32, h: *mut u32) -> Bytes;
++    fn trp_depth(index: u32, network: i32, w: *mut u32, h: *mut u32, info: *mut *mut c_char) -> Bytes;
++    fn trp_matte(index: u32, name: *const c_char, network: i32, w: *mut u32, h: *mut u32) -> Bytes;
++    fn trp_metadata(index: u32, network: i32) -> *mut c_char;
++    fn trp_frames(index: u32, video: i32, max: u32, fps: f32, start: f32, max_frames: u32, network: i32, w: *mut u32, h: *mut u32, count: *mut u32, info: *mut *mut c_char) -> Bytes;
++    fn trp_analyze(idx: *const u32, n: u32, mask: u32, size: u32, network: i32, dim: *mut u32, labels: *mut *mut c_char) -> Bytes;
++    fn free(p: *mut c_void);
++}
++
++thread_local! {
++    /// progress callbacks of downloads in flight, by token (main thread)
++    static PROGRESS: RefCell<HashMap<u64, Persistent>> = RefCell::new(HashMap::new());
++    static NEXT_TOKEN: Cell<u64> = const { Cell::new(1) };
++}
++
++/// iCloud download progress from `photos.m` (any thread): call the page's callback on the main thread.
++#[unsafe(no_mangle)]
++pub extern "C" fn threert_os_progress(token: u64, progress: f64) {
++    rt::post(move || {
++        let Some(c) = rt::ctx() else { return };
++        PROGRESS.with(|m| {
++            if let Some(cb) = m.borrow().get(&token) {
++                report("os.photos progress callback", c.call(cb.get(), None, &[c.num(progress.clamp(0.0, 1.0))]));
++            }
++        });
++    });
++}
++
++/// The allocator `photos.m` fills: a zeroed boxed slice whose ownership comes back as [`take`].
++#[unsafe(no_mangle)]
++pub extern "C" fn threert_os_alloc(len: usize) -> *mut u8 {
++    if len == 0 {
++        return std::ptr::null_mut();
++    }
++    Box::into_raw(vec![0u8; len].into_boxed_slice()).cast::<u8>()
++}
++
++/// Ownership of a buffer `photos.m` got from [`threert_os_alloc`]. `capacity` is the length it
++/// was allocated with (a result may report fewer bytes used).
++fn take(b: Bytes, capacity: usize) -> Option<Vec<u8>> {
++    if b.data.is_null() {
++        return None;
++    }
++    let mut v = unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(b.data, capacity)) }.into_vec();
++    v.truncate(b.len.min(capacity));
++    Some(v)
++}
++
++fn take_str(p: *mut c_char) -> Option<String> {
++    if p.is_null() {
++        return None;
++    }
++    let s = unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
++    unsafe { free(p.cast()) };
++    Some(s)
++}
++
++unsafe extern "C" fn free_bytes(bytes: *mut c_void, len: *mut c_void) {
++    unsafe { drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(bytes.cast::<u8>(), len as usize))) }
++}
++
++/// An ArrayBuffer adopting `data` (freed by JavaScriptCore's GC).
++fn array_buffer(c: Ctx, data: Vec<u8>) -> Value {
++    if data.is_empty() {
++        return c.typed_array(TypedArrayType::Uint8, 0, &[]).get(c, "buffer");
++    }
++    let b = data.into_boxed_slice();
++    let len = b.len();
++    let p = Box::into_raw(b).cast::<u8>();
++    let o = unsafe { jsc::JSObjectMakeArrayBufferWithBytesNoCopy(c.0, p.cast(), len, Some(free_bytes), len as *mut c_void, std::ptr::null_mut()) };
++    if o.is_null() {
++        unsafe { free_bytes(p.cast(), len as *mut c_void) };
++        return c.undefined();
++    }
++    Value(o)
++}
++
++/// A `Uint32Array` argument's elements (copied: the work happens on another thread).
++fn u32s(c: Ctx, v: Value) -> Option<Vec<u32>> {
++    if !v.is_object(c) {
++        return None;
++    }
++    unsafe {
++        let o = v.0 as jsc::JSObjectRef;
++        let p = jsc::JSObjectGetTypedArrayBytesPtr(c.0, o, std::ptr::null_mut()) as *const u8;
++        let len = jsc::JSObjectGetTypedArrayByteLength(c.0, o, std::ptr::null_mut());
++        if p.is_null() {
++            return if len == 0 { Some(Vec::new()) } else { None };
++        }
++        let off = jsc::JSObjectGetTypedArrayByteOffset(c.0, o, std::ptr::null_mut());
++        let bytes = std::slice::from_raw_parts(p.add(off), len);
++        Some(bytes.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect())
++    }
++}
++
++fn arg(a: &[Value], i: usize, c: Ctx) -> Value {
++    a.get(i).copied().unwrap_or_else(|| c.undefined())
++}
++
++fn num(c: Ctx, v: Value, default: f64) -> f64 {
++    let n = v.to_num(c);
++    if n.is_finite() { n } else { default }
++}
++
++fn callback(c: Ctx, cb: Value, what: &str) -> Result<Persistent, String> {
++    if cb.is_function(c) { Ok(Persistent::new(c, cb)) } else { Err(format!("os.photos.{what}: callback required")) }
++}
++
++fn report(what: &str, r: jsc::NativeResult) {
++    if let Err(e) = r {
++        rt::report(what, &e);
++    }
++}
++
++/// Callback arguments kept alive until the call. A value referenced only from the Rust heap (a
++/// Vec) is invisible to JavaScriptCore's conservative stack scan, so allocating the next argument
++/// (a matte is megabytes) could collect an earlier one and hand the page freed memory.
++struct Args {
++    keep: Vec<Persistent>,
++    values: Vec<Value>,
++}
++
++impl Args {
++    fn new() -> Args {
++        Args { keep: Vec::new(), values: Vec::new() }
++    }
++    fn push(&mut self, c: Ctx, v: Value) {
++        self.keep.push(Persistent::new(c, v));
++        self.values.push(v);
++    }
++    fn call(self, c: Ctx, cb: &Persistent, what: &str) {
++        report(what, c.call(cb.get(), None, &self.values));
++        drop(self.keep);
++    }
++}
++
++fn image_id(d: canvas2d::Decoded) -> f64 {
++    canvas2d::insert_image(d) as f64
++}
++
++/// Define `photos` on `__native.os`.
++pub fn install(c: Ctx, os: Value) {
++    let o = c.object();
++    let def = |name: &str, f: Value| o.set(c, name, f);
++
++    def("access", c.function(|c, _, _| Ok(c.num(unsafe { trp_access() } as f64))));
++
++    def("requestAccess", c.function(|c, _, a| {
++        let cb = callback(c, arg(a, 0, c), "requestAccess")?;
++        rt::spawn(|| unsafe { trp_request_access() }, move |c, s| report("os.photos.requestAccess callback", c.call(cb.get(), None, &[c.num(s as f64)])));
++        Ok(c.undefined())
++    }));
++
++    // cb(buffer | null, ms, ids): the snapshot's ids and columns (layout in photos.m); `ids` is the
++    // buffer's id block already as a string ("\n"-separated): decoding ~2 MB of UTF-8 in JS costs
++    // tens of milliseconds on a big library, natively it is a copy
++    def("library", c.function(|c, _, a| {
++        let hidden = arg(a, 0, c).to_bool(c);
++        let cb = callback(c, arg(a, 1, c), "library")?;
++        rt::spawn(
++            move || {
++                let t = std::time::Instant::now();
++                let b = unsafe { trp_library(hidden as i32) };
++                let cap = b.len;
++                (take(b, cap), t.elapsed().as_secs_f64() * 1000.0)
++            },
++            move |c, (data, ms)| {
++                let ids = data
++                    .as_deref()
++                    .and_then(|d| {
++                        let len = u32::from_le_bytes(d.get(4..8)?.try_into().ok()?) as usize;
++                        std::str::from_utf8(d.get(8..8 + len)?).ok()
++                    })
++                    .map(|s| c.str(s))
++                    .unwrap_or_else(|| c.undefined());
++                let mut args = Args::new();
++                args.push(c, data.map(|d| array_buffer(c, d)).unwrap_or_else(|| c.null()));
++                args.push(c, c.num(ms));
++                args.push(c, ids);
++                args.call(c, &cb, "os.photos.library callback");
++            },
++        );
++        Ok(c.undefined())
++    }));
++
++    // cb(json, membersBuffer)
++    def("albums", c.function(|c, _, a| {
++        let cb = callback(c, arg(a, 0, c), "albums")?;
++        rt::spawn(
++            || {
++                let mut json = std::ptr::null_mut();
++                let b = unsafe { trp_albums(&mut json) };
++                let cap = if b.len == 0 { 4 } else { b.len };
++                (take_str(json).unwrap_or_else(|| "[]".into()), take(b, cap))
++            },
++            move |c, (json, members)| {
++                let mut args = Args::new();
++                args.push(c, c.str(&json));
++                args.push(c, array_buffer(c, members.unwrap_or_default()));
++                args.call(c, &cb, "os.photos.albums callback");
++            },
++        );
++        Ok(c.undefined())
++    }));
++
++    // atlas(indices: Uint32Array, cell, cols, crop, network, cb(imageId, w, h, missingBuffer))
++    def("atlas", c.function(|c, _, a| {
++        let idx = u32s(c, arg(a, 0, c)).ok_or("os.photos.atlas: indices must be a Uint32Array")?;
++        let cell = num(c, arg(a, 1, c), 64.0).clamp(1.0, 4096.0) as u32;
++        let cols = num(c, arg(a, 2, c), 32.0).clamp(1.0, 16384.0) as u32;
++        let crop = arg(a, 3, c).to_bool(c);
++        let network = arg(a, 4, c).to_bool(c);
++        let cb = callback(c, arg(a, 5, c), "atlas")?;
++        rt::spawn(
++            move || {
++                let n = idx.len();
++                let mut missing = vec![0u8; n];
++                let (mut w, mut h) = (0u32, 0u32);
++                let b = unsafe { trp_atlas(idx.as_ptr(), n as u32, cell, cols, crop as i32, network as i32, &mut w, &mut h, missing.as_mut_ptr()) };
++                let cap = b.len;
++                (take(b, cap).map(|data| canvas2d::Decoded { width: w, height: h, data }), missing)
++            },
++            move |c, (img, missing)| {
++                let (w, h, id) = match img {
++                    Some(d) => (d.width, d.height, image_id(d)),
++                    None => (0, 0, 0.0),
++                };
++                let mut args = Args::new();
++                args.push(c, c.num(id));
++                args.push(c, c.num(w as f64));
++                args.push(c, c.num(h as f64));
++                args.push(c, array_buffer(c, missing));
++                args.call(c, &cb, "os.photos.atlas callback");
++            },
++        );
++        Ok(c.undefined())
++    }));
++
++    // image(index, maxSize, square, network, cb(imageId, w, h), progress?(fraction))
++    def("image", c.function(|c, _, a| {
++        let index = num(c, arg(a, 0, c), -1.0);
++        let max = num(c, arg(a, 1, c), 2048.0).clamp(1.0, 16384.0) as u32;
++        let square = arg(a, 2, c).to_bool(c);
++        let network = arg(a, 3, c).to_bool(c);
++        let cb = callback(c, arg(a, 4, c), "image")?;
++        if index < 0.0 {
++            return Err("os.photos.image: index required".into());
++        }
++        let index = index as u32;
++        let on_progress = arg(a, 5, c);
++        let token = if on_progress.is_function(c) {
++            let t = NEXT_TOKEN.with(|n| {
++                let t = n.get();
++                n.set(t + 1);
++                t
++            });
++            PROGRESS.with(|m| m.borrow_mut().insert(t, Persistent::new(c, on_progress)));
++            t
++        } else {
++            0
++        };
++        rt::spawn(
++            move || {
++                let (mut w, mut h) = (0u32, 0u32);
++                let b = unsafe { trp_image(index, max, square as i32, network as i32, token, &mut w, &mut h) };
++                let cap = b.len;
++                take(b, cap).map(|data| canvas2d::Decoded { width: w, height: h, data })
++            },
++            move |c, img| {
++                if token != 0 {
++                    // the posted progress calls drain before this continuation: none can follow it
++                    PROGRESS.with(|m| m.borrow_mut().remove(&token));
++                }
++                let args = match img {
++                    Some(d) => {
++                        let (w, h) = (d.width, d.height);
++                        [c.num(image_id(d)), c.num(w as f64), c.num(h as f64)]
++                    }
++                    None => [c.num(0.0), c.num(0.0), c.num(0.0)],
++                };
++                report("os.photos.image callback", c.call(cb.get(), None, &args));
++            },
++        );
++        Ok(c.undefined())
++    }));
++
++    // depth(index, mattes: string (comma-separated), network, cb(depthBuffer|null, w, h, infoJson, mattesJson, ...matteBuffers))
++    def("depth", c.function(|c, _, a| {
++        let index = num(c, arg(a, 0, c), -1.0);
++        let wanted = arg(a, 1, c).to_string(c);
++        let network = arg(a, 2, c).to_bool(c);
++        let cb = callback(c, arg(a, 3, c), "depth")?;
++        if index < 0.0 {
++            return Err("os.photos.depth: index required".into());
++        }
++        let index = index as u32;
++        rt::spawn(
++            move || {
++                let (mut w, mut h) = (0u32, 0u32);
++                let mut info = std::ptr::null_mut();
++                let b = unsafe { trp_depth(index, network as i32, &mut w, &mut h, &mut info) };
++                let cap = b.len;
++                let depth = take(b, cap);
++                let info = take_str(info).unwrap_or_else(|| "null".into());
++                let mut mattes = Vec::new();
++                if depth.is_some() {
++                    for name in wanted.split(',').map(str::trim).filter(|s| !s.is_empty()) {
++                        let Ok(cn) = CString::new(name) else { continue };
++                        let (mut mw, mut mh) = (0u32, 0u32);
++                        let b = unsafe { trp_matte(index, cn.as_ptr(), network as i32, &mut mw, &mut mh) };
++                        let cap = b.len;
++                        if let Some(d) = take(b, cap) {
++                            mattes.push((name.to_string(), mw, mh, d));
++                        }
++                    }
++                }
++                (depth, w, h, info, mattes)
++            },
++            move |c, (depth, w, h, info, mattes)| {
++                let meta = serde_json::Value::Array(mattes.iter().map(|(n, mw, mh, _)| serde_json::json!({ "name": n, "width": mw, "height": mh })).collect()).to_string();
++                let mut args = Args::new();
++                args.push(c, depth.map(|d| array_buffer(c, d)).unwrap_or_else(|| c.null()));
++                args.push(c, c.num(w as f64));
++                args.push(c, c.num(h as f64));
++                args.push(c, c.str(&info));
++                args.push(c, c.str(&meta));
++                for (_, _, _, d) in mattes {
++                    args.push(c, array_buffer(c, d));
++                }
++                args.call(c, &cb, "os.photos.depth callback");
++            },
++        );
++        Ok(c.undefined())
++    }));
++
++    // metadata(index, network, cb(json | null))
++    def("metadata", c.function(|c, _, a| {
++        let index = num(c, arg(a, 0, c), -1.0);
++        let network = arg(a, 1, c).to_bool(c);
++        let cb = callback(c, arg(a, 2, c), "metadata")?;
++        if index < 0.0 {
++            return Err("os.photos.metadata: index required".into());
++        }
++        let index = index as u32;
++        rt::spawn(
++            move || take_str(unsafe { trp_metadata(index, network as i32) }),
++            move |c, json| {
++                let v = json.map(|s| c.str(&s)).unwrap_or_else(|| c.null());
++                report("os.photos.metadata callback", c.call(cb.get(), None, &[v]));
++            },
++        );
++        Ok(c.undefined())
++    }));
++
++    // frames(index, video, maxSize, fps, start, maxFrames, network, cb(infoJson | null, w, h, ...imageIds))
++    def("frames", c.function(|c, _, a| {
++        let index = num(c, arg(a, 0, c), -1.0);
++        let video = arg(a, 1, c).to_bool(c);
++        let max = num(c, arg(a, 2, c), 512.0).clamp(1.0, 4096.0) as u32;
++        let fps = num(c, arg(a, 3, c), 15.0).clamp(0.1, 120.0) as f32;
++        let start = num(c, arg(a, 4, c), 0.0).max(0.0) as f32;
++        let max_frames = num(c, arg(a, 5, c), 90.0).clamp(1.0, 2000.0) as u32;
++        let network = arg(a, 6, c).to_bool(c);
++        let cb = callback(c, arg(a, 7, c), "frames")?;
++        if index < 0.0 {
++            return Err("os.photos.frames: index required".into());
++        }
++        let index = index as u32;
++        rt::spawn(
++            move || {
++                let (mut w, mut h, mut n) = (0u32, 0u32, 0u32);
++                let mut info = std::ptr::null_mut();
++                let b = unsafe { trp_frames(index, video as i32, max, fps, start, max_frames, network as i32, &mut w, &mut h, &mut n, &mut info) };
++                let cap = b.len;
++                let all = take(b, cap);
++                let info = take_str(info);
++                let frame = (w as usize) * (h as usize) * 4;
++                let frames: Vec<canvas2d::Decoded> = match all {
++                    Some(all) if frame > 0 => all.chunks_exact(frame).take(n as usize).map(|d| canvas2d::Decoded { width: w, height: h, data: d.to_vec() }).collect(),
++                    _ => Vec::new(),
++                };
++                (info, w, h, frames)
++            },
++            move |c, (info, w, h, frames)| {
++                let mut args = Args::new();
++                args.push(c, info.map(|s| c.str(&s)).unwrap_or_else(|| c.null()));
++                args.push(c, c.num(w as f64));
++                args.push(c, c.num(h as f64));
++                for d in frames {
++                    args.push(c, c.num(image_id(d)));
++                }
++                args.call(c, &cb, "os.photos.frames callback");
++            },
++        );
++        Ok(c.undefined())
++    }));
++
++    // analyze(indices: Uint32Array, mask, size, network, cb(buffer | null, dim, labelsJson))
++    def("analyze", c.function(|c, _, a| {
++        let idx = u32s(c, arg(a, 0, c)).ok_or("os.photos.analyze: indices must be a Uint32Array")?;
++        let mask = num(c, arg(a, 1, c), 0.0) as u32;
++        let size = num(c, arg(a, 2, c), 360.0).clamp(32.0, 2048.0) as u32;
++        let network = arg(a, 3, c).to_bool(c);
++        let cb = callback(c, arg(a, 4, c), "analyze")?;
++        rt::spawn(
++            move || {
++                let mut dim = 0u32;
++                let mut labels = std::ptr::null_mut();
++                let b = unsafe { trp_analyze(idx.as_ptr(), idx.len() as u32, mask, size, network as i32, &mut dim, &mut labels) };
++                let cap = b.len;
++                (take(b, cap), dim, take_str(labels))
++            },
++            move |c, (data, dim, labels)| {
++                let mut args = Args::new();
++                args.push(c, data.map(|d| array_buffer(c, d)).unwrap_or_else(|| c.null()));
++                args.push(c, c.num(dim as f64));
++                args.push(c, labels.map(|s| c.str(&s)).unwrap_or_else(|| c.null()));
++                args.call(c, &cb, "os.photos.analyze callback");
++            },
++        );
++        Ok(c.undefined())
++    }));
++
++    os.set(c, "photos", o);
++}
+diff --git a/runtime/js/native.d.ts b/runtime/js/native.d.ts
+index f253ca0..6807b19 100644
+--- a/runtime/js/native.d.ts
++++ b/runtime/js/native.d.ts
+@@ -45,6 +45,31 @@ interface NativeSys {
+  *                          crosshair, not-allowed
+  *   "user:"                the signed-in user's account picture
+  */
++/** `__native.os.photos` (runtime/crates/os, feature `photos`): the photo library. Indices name assets of
++ *  the snapshot the last `library` call took. Images are Canvas 2D image ids (0 = none). */
++interface NativePhotos {
++  /** -2 no usage description in Info.plist, 0 not determined, 1 restricted, 2 denied, 3 authorized, 4 limited */
++  access(): number;
++  requestAccess(cb: (status: number) => void): void;
++  /** cb(buffer, ms, ids): u32 count, u32 idsBytes, ids '\n'-separated, pad to 8, then columns: f64 created,
++   *  f64 modified, f32 lat, f32 lon, f32 altitude, u32 width, u32 height, f32 duration, u32 flags;
++   *  null when the library cannot be read */
++  library(includeHidden: boolean, cb: (buffer: ArrayBuffer | null, ms: number, ids?: string) => void): void;
++  /** cb(JSON [{id, title, kind, subtype, count, offset, start, end}], members: u32 indices) */
++  albums(cb: (json: string, members: ArrayBuffer) => void): void;
++  atlas(indices: Uint32Array, cell: number, cols: number, crop: boolean, network: boolean, cb: (id: number, w: number, h: number, missing: ArrayBuffer) => void): void;
++  /** progress(0..1) follows an iCloud download (main thread, before cb) */
++  image(index: number, maxSize: number, square: boolean, network: boolean, cb: (id: number, w: number, h: number) => void, progress?: (fraction: number) => void): void;
++  /** mattes: comma-separated names. cb(f32 disparity | null, w, h, info JSON, mattes JSON [{name, width, height}], ...u8 mattes) */
++  depth(index: number, mattes: string, network: boolean, cb: (depth: ArrayBuffer | null, w: number, h: number, info: string, mattes: string, ...data: ArrayBuffer[]) => void): void;
++  metadata(index: number, network: boolean, cb: (json: string | null) => void): void;
++  /** cb(info JSON {fps, duration, count, still} | null, w, h, ...imageIds) */
++  frames(index: number, video: boolean, maxSize: number, fps: number, start: number, maxFrames: number, network: boolean, cb: (info: string | null, w: number, h: number, ...ids: number[]) => void): void;
++  /** mask: 1 labels, 2 aesthetics, 4 feature print, 8 faces, 16 colour, 32 saliency, 64 horizon.
++   *  cb(columns | null, featureDim, labels JSON | null) — layout in runtime/crates/os/src/photos.m */
++  analyze(indices: Uint32Array, mask: number, size: number, network: boolean, cb: (buffer: ArrayBuffer | null, dim: number, labels: string | null) => void): void;
++}
++
+ interface NativeOS {
+   /** JSON {platform: "macos"|"linux"|"windows"|..., version: string, providers: string[]} —
+    *  providers name the calls below this build implements on this platform */
+@@ -84,6 +109,8 @@ interface NativeOS {
+   /** the system's preview of a file (a PDF's first page, an image, a video frame...), `size` px:
+    *  cb(imageId, w, h), id 0 on failure */
+   thumbnail?(path: string, size: number, cb: (id: number, w: number, h: number) => void): void;
++  /** the photo library (feature `photos`; provider "photos") */
++  photos?: NativePhotos;
+   /** seconds since the last keyboard, mouse or trackpad input anywhere in the session */
+   idleSeconds(): number;
+   /** JSON {battery: 0..1 | null (no battery), charging, lowPower, thermal: 0 nominal .. 3 critical} */
+diff --git a/runtime/js/os.ts b/runtime/js/os.ts
+index 1b5991d..3ee8645 100644
+--- a/runtime/js/os.ts
++++ b/runtime/js/os.ts
+@@ -13,6 +13,9 @@
+ // three.js uploads like any other: `new THREE.Texture(bitmap)`. Many icons at once come as one
+ // atlas image plus a cell → UV map, so a scene of hundreds of icons is one texture and one draw.
+ 
++import { createPhotos, type OSPhotos } from "./photos.ts";
++export * from "./photos.ts";
++
+ /** A provider is named after the call it enables (`ThreeRT.os.has("icons")` → iconAtlas / icon). */
+ /** The DOM's `ImageBitmap` where the DOM library is in scope (pages, three.js), else its shape:
+  *  this module also compiles in ES-only projects (tools, consoles). */
+@@ -23,7 +26,7 @@ export type OSImage = typeof globalThis extends { ImageBitmap: { prototype: infe
+ export type OSProvider =
+   | "apps" | "running" | "dock" | "icons" | "image" | "wallpaper" | "appearance" | "screens"
+   | "windows" | "idleSeconds" | "power" | "sounds" | "playSound" | "desktopItems" | "user" | "emoji"
+-  | "capture" | "thumbnail" | (string & {});
++  | "capture" | "thumbnail" | "photos" | (string & {});
+ 
+ export interface OSApp {
+   /** bundle id when there is one, else the path */
+@@ -144,6 +147,8 @@ export interface OSAssets {
+   emoji(text: string, options?: { size?: number }): Promise<OSImage>;
+   /** call `fn` with a fresh value whenever `read()` changes (polled; stop with the returned function) */
+   watch<T>(read: () => T, fn: (value: T) => void, intervalMs?: number): () => void;
++  /** the user's photo library (see runtime/js/photos.ts); `photos.available` is false without it */
++  readonly photos: OSPhotos;
+ }
+ 
+ const DEFAULT_APPEARANCE: OSAppearance = {
+@@ -184,6 +189,7 @@ export function createOS(native: NativeOS | undefined): OSAssets {
+   };
+ 
+   const os: OSAssets = {
++    photos: createPhotos(native?.photos && has("photos") ? native.photos : undefined),
+     platform: info.platform,
+     version: info.version,
+     providers,
+diff --git a/runtime/js/photos.ts b/runtime/js/photos.ts
+new file mode 100644
+index 0000000..d7e2fb3
+--- /dev/null
++++ b/runtime/js/photos.ts
+@@ -0,0 +1,465 @@
++/// <reference path="./native.d.ts" />
++// `ThreeRT.os.photos`: the user's photo library as one platform-neutral API for scenes: every asset's
++// facts at once (columns, so tens of thousands cost a few milliseconds of JS), albums, pictures at
++// any size, many thumbnails as one atlas texture, the original's depth map and mattes, Live Photo and
++// video frames, camera metadata, and on-device analysis (Vision: labels, aesthetics, feature prints,
++// faces, colour, saliency, horizon).
++//
++// The native side is `__native.os.photos` (runtime/crates/os, feature `photos`; PhotoKit on Apple
++// platforms). Without it `available` is false and every call rejects with NotSupportedError.
++//
++// Indices: `library()` takes a snapshot of the library (oldest first) and every other call names
++// assets by their index in the latest snapshot. Ids (`library.ids[i]`) are stable across launches;
++// `library.indexOf(id)` maps one back.
++
++import type { OSImage } from "./os.ts";
++
++export type PhotoAccess = "authorized" | "limited" | "denied" | "restricted" | "notDetermined" | "unavailable";
++
++/** Bits of `PhotoLibrary.flags` */
++export const PhotoFlag = {
++  video: 1, live: 2, portrait: 4, panorama: 8, screenshot: 16, hdr: 32, favorite: 64, hidden: 128,
++  edited: 256, burst: 512, cinematic: 1024, spatial: 2048, slomo: 4096, timelapse: 8192, shared: 16384,
++} as const;
++export type PhotoFlagName = keyof typeof PhotoFlag;
++
++export interface PhotoLibrary {
++  readonly count: number;
++  /** stable identifiers (persist these, not indices) */
++  readonly ids: readonly string[];
++  /** creation time, ms since 1970 (NaN unknown) */
++  readonly time: Float64Array;
++  readonly modified: Float64Array;
++  /** degrees; NaN without a location */
++  readonly lat: Float32Array;
++  readonly lon: Float32Array;
++  /** metres; NaN unknown */
++  readonly altitude: Float32Array;
++  readonly width: Uint32Array;
++  readonly height: Uint32Array;
++  /** seconds (videos) */
++  readonly duration: Float32Array;
++  /** PhotoFlag bits */
++  readonly flags: Uint32Array;
++  /** native fetch time, ms */
++  readonly elapsed: number;
++  is(i: number, flag: PhotoFlagName): boolean;
++  hasLocation(i: number): boolean;
++  /** index of an id in this snapshot, -1 if absent */
++  indexOf(id: string): number;
++  /** indices whose flags match: all of `with`, none of `without` */
++  select(filter?: { with?: PhotoFlagName[]; without?: PhotoFlagName[]; located?: boolean; from?: number; to?: number }): Uint32Array;
++}
++
++export interface PhotoAlbum {
++  id: string;
++  title: string;
++  /** "album" (yours), "synced", "shared" (iCloud shared) or "smart" (Favorites, Selfies, Portrait...) */
++  kind: "album" | "synced" | "shared" | "smart";
++  /** PhotoKit's PHAssetCollectionSubtype */
++  subtype: number;
++  /** indices into the snapshot */
++  members: Uint32Array;
++  /** ms since 1970, null unknown */
++  start: number | null;
++  end: number | null;
++}
++
++export interface PhotoAtlas {
++  image: OSImage;
++  /** cell side in px */
++  cell: number;
++  cols: number;
++  rows: number;
++  count: number;
++  /** positions (into the `indices` you passed) that gave no picture */
++  missing: ReadonlySet<number>;
++  /** UV rectangle of position `k`: [u0, v0, u1, v1], origin top-left (flip v for flipY textures) */
++  uv(k: number): [number, number, number, number];
++}
++
++export type PhotoMatteName = "person" | "hair" | "skin" | "teeth" | "glasses" | "sky";
++
++export interface PhotoMatte {
++  width: number;
++  height: number;
++  /** 0..255, 255 = inside; rows top-down, oriented like the photo */
++  data: Uint8Array;
++}
++
++export interface PhotoDepth {
++  width: number;
++  height: number;
++  /** disparity normalised to 0..1 (1 = nearest), rows top-down, oriented like the photo */
++  data: Float32Array;
++  /** "disparity" (most iPhone photos) or "depth" (converted to disparity) */
++  kind: "disparity" | "depth";
++  /** the raw range before normalising */
++  min: number;
++  max: number;
++  /** the original photo's size (the depth map is a scaled copy of its frame) */
++  photoWidth: number;
++  photoHeight: number;
++  /** mattes the file has (ask for them with `mattes`) */
++  available: PhotoMatteName[];
++  mattes: Partial<Record<PhotoMatteName, PhotoMatte>>;
++}
++
++export interface PhotoFrames {
++  frames: OSImage[];
++  fps: number;
++  /** the whole movie, seconds */
++  duration: number;
++  /** a Live Photo's key frame (index into frames) */
++  still: number;
++}
++
++export interface PhotoMetadata {
++  filename?: string;
++  camera?: string;
++  lens?: string;
++  focalLength?: number;
++  focalLength35?: number;
++  aperture?: number;
++  exposure?: number;
++  iso?: number;
++  /** compass direction the camera faced, degrees */
++  heading?: number;
++  speed?: number;
++  altitude?: number;
++  uti?: string;
++  width?: number;
++  height?: number;
++  orientation?: number;
++  /** auxiliary images in the file: "disparity", "depth", "person", "hdrGainMap", "isoGainMap", "sky" */
++  auxiliary?: string[];
++  images?: number;
++}
++
++export type PhotoFeature = "labels" | "aesthetics" | "featurePrint" | "faces" | "color" | "saliency" | "horizon";
++
++export interface PhotoAnalysis {
++  count: number;
++  /** false where the picture could not be read (its values are zero / NaN) */
++  ok: Uint8Array;
++  /** Vision's overall score, -1..1 (NaN unknown; needs macOS 15 / iOS 18) */
++  aesthetics?: Float32Array;
++  /** 1 = a utility picture (a screenshot, a receipt, a document) */
++  utility?: Uint8Array;
++  /** up to six [identifier, confidence] per asset, confidence >= 0.3 */
++  labels?: [string, number][][];
++  /** `dim` floats per asset (compare with cosine / L2) */
++  featurePrint?: { dim: number; data: Float32Array };
++  faces?: Uint16Array;
++  /** total face box area as a fraction of the picture */
++  faceArea?: Float32Array;
++  /** mean sRGB 0..1, 3 per asset */
++  color?: Float32Array;
++  /** 4×4 grid of sRGB 0..1, 48 per asset, rows top-down */
++  palette?: Float32Array;
++  /** the salient region [x, y, w, h], 0..1, origin top-left (0,0,0,0 when none) */
++  saliency?: Float32Array;
++  /** horizon tilt, radians (NaN when none found) */
++  horizon?: Float32Array;
++}
++
++export interface OSPhotos {
++  readonly available: boolean;
++  /** the current permission; never prompts */
++  access(): PhotoAccess;
++  /** ask the user (the system's dialog, once); resolves with the answer */
++  requestAccess(): Promise<PhotoAccess>;
++  /** call `fn` when the permission changes (the user answers the dialog, or flips it in System
++   *  Settings); checked every `intervalMs` (default 1000; a cheap native read). Returns a stop function. */
++  watchAccess(fn: (access: PhotoAccess) => void, intervalMs?: number): () => void;
++  /** every asset's facts, oldest first; becomes the snapshot indices refer to */
++  library(options?: { includeHidden?: boolean }): Promise<PhotoLibrary>;
++  /** albums (yours, shared, smart) with their members as indices; needs `library()` first */
++  albums(): Promise<PhotoAlbum[]>;
++  /** one picture: longest side <= maxSize (default 2048), or a maxSize square with `square`.
++   *  `network` (default true) downloads from iCloud when the Mac keeps only a preview;
++   *  `onProgress(0..1)` follows that download (not called when the picture is local) */
++  image(index: number, options?: { maxSize?: number; square?: boolean; network?: boolean; onProgress?: (fraction: number) => void }): Promise<OSImage>;
++  /** a small square picture (default 256 px, cropped to fill) */
++  thumbnail(index: number, options?: { size?: number; crop?: boolean; network?: boolean }): Promise<OSImage>;
++  /** many pictures as one image: `cols` columns of `cell`-px cells (cropped to fill by default).
++   *  Local previews only unless `network`. At most 16384 px each way. */
++  atlas(indices: ArrayLike<number>, options?: { cell?: number; cols?: number; crop?: boolean; network?: boolean }): Promise<PhotoAtlas>;
++  /** the original's depth (null when it has none) and the mattes you ask for */
++  depth(index: number, options?: { mattes?: PhotoMatteName[]; network?: boolean }): Promise<PhotoDepth | null>;
++  /** a Live Photo's movie as frames (null for other assets) */
++  live(index: number, options?: { maxSize?: number; fps?: number; maxFrames?: number; network?: boolean }): Promise<PhotoFrames | null>;
++  /** a video's frames from `start` s */
++  video(index: number, options?: { maxSize?: number; fps?: number; start?: number; maxFrames?: number; network?: boolean }): Promise<PhotoFrames | null>;
++  /** the original file's camera facts (reads, and may download, the original) */
++  metadata(index: number, options?: { network?: boolean }): Promise<PhotoMetadata>;
++  /** Vision on each asset's `size`-px picture (default 360), in batches; `onProgress(done, total)` */
++  analyze(indices: ArrayLike<number>, options: { features: PhotoFeature[]; size?: number; network?: boolean; batch?: number; onProgress?: (done: number, total: number) => void }): Promise<PhotoAnalysis>;
++}
++
++const ACCESS: Record<number, PhotoAccess> = { [-2]: "unavailable", 0: "notDetermined", 1: "restricted", 2: "denied", 3: "authorized", 4: "limited" };
++const FEATURE_BITS: Record<PhotoFeature, number> = { labels: 1, aesthetics: 2, featurePrint: 4, faces: 8, color: 16, saliency: 32, horizon: 64 };
++
++function bitmap(id: number, w: number, h: number): OSImage {
++  const IB = (globalThis as any).ImageBitmap;
++  return new IB(id, w, h) as OSImage;
++}
++
++function notSupported(what: string): Error {
++  const e = new Error(`ThreeRT.os.photos.${what} is not available here`);
++  e.name = "NotSupportedError";
++  return e;
++}
++
++function parse<T>(s: string | null | undefined, fallback: T): T {
++  if (s == null) return fallback;
++  try { return JSON.parse(s) as T; } catch { return fallback; }
++}
++
++function u32(list: ArrayLike<number>): Uint32Array {
++  return list instanceof Uint32Array ? list : Uint32Array.from(list as ArrayLike<number>);
++}
++
++function utf8(bytes: Uint8Array): string {
++  const TD = (globalThis as any).TextDecoder;
++  if (typeof TD === "function") return new TD().decode(bytes);
++  let s = "";
++  for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192) as unknown as number[]);
++  return decodeURIComponent(escape(s));
++}
++
++function readLibrary(buf: ArrayBuffer, elapsed: number, idText?: string): PhotoLibrary {
++  const head = new DataView(buf);
++  const n = head.getUint32(0, true);
++  const idsBytes = head.getUint32(4, true);
++  // the ids are split when first asked for (a big library's are ~2 MB of text); hosts that pass the
++  // text already decoded save the UTF-8 decode as well
++  let idList: string[] | null = n ? null : [];
++  const ids = () => (idList ??= (idText ?? utf8(new Uint8Array(buf, 8, idsBytes))).split("\n"));
++  let off = (8 + idsBytes + 7) & ~7;
++  const f64 = () => { const a = new Float64Array(buf, off, n); off += n * 8; return a; };
++  const f32 = () => { const a = new Float32Array(buf, off, n); off += n * 4; return a; };
++  const u = () => { const a = new Uint32Array(buf, off, n); off += n * 4; return a; };
++  const time = f64(), modified = f64(), lat = f32(), lon = f32(), altitude = f32(), width = u(), height = u(), duration = f32(), flags = u();
++  let byId: Map<string, number> | null = null;
++  const lib: PhotoLibrary = {
++    count: n, get ids() { return ids(); }, time, modified, lat, lon, altitude, width, height, duration, flags, elapsed,
++    is: (i, flag) => (flags[i] & PhotoFlag[flag]) !== 0,
++    hasLocation: (i) => lat[i] === lat[i],
++    indexOf(id) {
++      if (!byId) { byId = new Map(); ids().forEach((s, i) => byId!.set(s, i)); }
++      return byId.get(id) ?? -1;
++    },
++    select(filter = {}) {
++      let all = 0, none = 0;
++      for (const f of filter.with ?? []) all |= PhotoFlag[f];
++      for (const f of filter.without ?? []) none |= PhotoFlag[f];
++      const out = new Uint32Array(n);
++      let k = 0;
++      for (let i = 0; i < n; i++) {
++        const fl = flags[i];
++        if ((fl & all) !== all || (fl & none) !== 0) continue;
++        if (filter.located !== undefined && (lat[i] === lat[i]) !== filter.located) continue;
++        if (filter.from !== undefined && !(time[i] >= filter.from)) continue;
++        if (filter.to !== undefined && !(time[i] < filter.to)) continue;
++        out[k++] = i;
++      }
++      return out.slice(0, k);
++    },
++  };
++  return lib;
++}
++
++function readAnalysis(buf: ArrayBuffer, n: number, dim: number, labels: string | null, features: Set<PhotoFeature>): PhotoAnalysis {
++  const pad4 = (n + 3) & ~3;
++  let off = 0;
++  const take = <T>(make: (o: number) => T, bytes: number): T => { const v = make(off); off += bytes; return v; };
++  const aesthetics = take((o) => new Float32Array(buf, o, n), n * 4);
++  const utility = take((o) => new Uint8Array(buf, o, n), pad4);
++  const faces = take((o) => new Uint16Array(buf, o, n), pad4 * 2);
++  const faceArea = take((o) => new Float32Array(buf, o, n), n * 4);
++  const color = take((o) => new Float32Array(buf, o, n * 3), n * 12);
++  const palette = take((o) => new Float32Array(buf, o, n * 48), n * 192);
++  const saliency = take((o) => new Float32Array(buf, o, n * 4), n * 16);
++  const horizon = take((o) => new Float32Array(buf, o, n), n * 4);
++  const ok = take((o) => new Uint8Array(buf, o, n), pad4);
++  const out: PhotoAnalysis = { count: n, ok };
++  if (features.has("aesthetics")) { out.aesthetics = aesthetics; out.utility = utility; }
++  if (features.has("faces")) { out.faces = faces; out.faceArea = faceArea; }
++  if (features.has("color")) { out.color = color; out.palette = palette; }
++  if (features.has("saliency")) out.saliency = saliency;
++  if (features.has("horizon")) out.horizon = horizon;
++  if (features.has("featurePrint")) out.featurePrint = { dim, data: new Float32Array(buf, off, n * dim) };
++  if (features.has("labels")) out.labels = parse<[string, number][][]>(labels, []);
++  return out;
++}
++
++/** Concatenate per-batch analyses (same features) into one. */
++function joinAnalyses(parts: PhotoAnalysis[], features: Set<PhotoFeature>): PhotoAnalysis {
++  if (parts.length === 1) return parts[0];
++  const n = parts.reduce((s, p) => s + p.count, 0);
++  const cat = <A extends Float32Array | Uint8Array | Uint16Array>(get: (p: PhotoAnalysis) => A | undefined, make: (len: number) => A): A | undefined => {
++    if (!get(parts[0])) return undefined;
++    const out = make(parts.reduce((s, p) => s + get(p)!.length, 0));
++    let o = 0;
++    for (const p of parts) { const a = get(p)!; out.set(a as any, o); o += a.length; }
++    return out;
++  };
++  const out: PhotoAnalysis = { count: n, ok: cat((p) => p.ok, (l) => new Uint8Array(l))! };
++  out.aesthetics = cat((p) => p.aesthetics, (l) => new Float32Array(l));
++  out.utility = cat((p) => p.utility, (l) => new Uint8Array(l));
++  out.faces = cat((p) => p.faces, (l) => new Uint16Array(l));
++  out.faceArea = cat((p) => p.faceArea, (l) => new Float32Array(l));
++  out.color = cat((p) => p.color, (l) => new Float32Array(l));
++  out.palette = cat((p) => p.palette, (l) => new Float32Array(l));
++  out.saliency = cat((p) => p.saliency, (l) => new Float32Array(l));
++  out.horizon = cat((p) => p.horizon, (l) => new Float32Array(l));
++  if (features.has("featurePrint")) {
++    const dim = parts[0].featurePrint!.dim;
++    out.featurePrint = { dim, data: cat((p) => p.featurePrint!.data, (l) => new Float32Array(l))! };
++  }
++  if (features.has("labels")) out.labels = parts.flatMap((p) => p.labels ?? []);
++  for (const k of Object.keys(out) as (keyof PhotoAnalysis)[]) if (out[k] === undefined) delete out[k];
++  return out;
++}
++
++export function createPhotos(native: NativePhotos | undefined): OSPhotos {
++  const need = (what: string): NativePhotos => {
++    if (!native) throw notSupported(what);
++    return native;
++  };
++  const call = <T>(what: string, run: (n: NativePhotos, resolve: (v: T) => void, reject: (e: unknown) => void) => void) =>
++    new Promise<T>((resolve, reject) => {
++      try { run(need(what), resolve, reject); } catch (e) { reject(e); }
++    });
++  const index = (i: number, what: string) => {
++    if (!(i >= 0) || !Number.isFinite(i)) throw new RangeError(`ThreeRT.os.photos.${what}: index must be a snapshot index`);
++    return Math.floor(i);
++  };
++
++  const photos: OSPhotos = {
++    available: !!native,
++    access: () => (native ? ACCESS[native.access()] ?? "unavailable" : "unavailable"),
++    requestAccess: () => call("requestAccess", (n, resolve) => n.requestAccess((s) => resolve(ACCESS[s] ?? "unavailable"))),
++
++    watchAccess(fn, intervalMs = 1000) {
++      const timers = globalThis as unknown as { setInterval(f: () => void, ms: number): number; clearInterval(id: number): void };
++      let last = photos.access();
++      const t = timers.setInterval(() => {
++        const now = photos.access();
++        if (now !== last) { last = now; fn(now); }
++      }, Math.max(100, intervalMs));
++      return () => timers.clearInterval(t);
++    },
++
++    library: (options = {}) => call("library", (n, resolve, reject) => {
++      n.library(!!options.includeHidden, (buf, ms, idText) => {
++        if (!buf) reject(new Error("ThreeRT.os.photos.library: the library could not be read (no access?)"));
++        else resolve(readLibrary(buf, ms, typeof idText === "string" ? idText : undefined));
++      });
++    }),
++
++    albums: () => call("albums", (n, resolve) => {
++      n.albums((json, members) => {
++        const all = new Uint32Array(members);
++        const list = parse<{ id: string; title: string; kind: PhotoAlbum["kind"]; subtype: number; count: number; offset: number; start: number | null; end: number | null }[]>(json, []);
++        resolve(list.map((a) => ({ id: a.id, title: a.title, kind: a.kind, subtype: a.subtype, start: a.start, end: a.end, members: all.subarray(a.offset, a.offset + a.count) })));
++      });
++    }),
++
++    image: (i, options = {}) => call("image", (n, resolve, reject) => {
++      const max = Math.max(1, Math.min(16384, Math.round(options.maxSize ?? 2048)));
++      n.image(index(i, "image"), max, !!options.square, options.network !== false, (id, w, h) => {
++        if (id) resolve(bitmap(id, w, h));
++        else reject(new Error(`ThreeRT.os.photos.image: no picture for ${i}`));
++      }, options.onProgress);
++    }),
++
++    thumbnail: (i, options = {}) => call("thumbnail", (n, resolve, reject) => {
++      const size = Math.max(8, Math.min(2048, Math.round(options.size ?? 256)));
++      n.image(index(i, "thumbnail"), size, options.crop !== false, options.network !== false, (id, w, h) => {
++        if (id) resolve(bitmap(id, w, h));
++        else reject(new Error(`ThreeRT.os.photos.thumbnail: no picture for ${i}`));
++      });
++    }),
++
++    atlas: (indices, options = {}) => call("atlas", (n, resolve, reject) => {
++      const list = u32(indices);
++      const count = list.length;
++      if (!count) throw new RangeError("ThreeRT.os.photos.atlas: no indices");
++      const cell = Math.max(4, Math.min(1024, Math.round(options.cell ?? 64)));
++      const maxCols = Math.max(1, Math.floor(16384 / cell));
++      const cols = Math.max(1, Math.min(maxCols, options.cols ?? Math.ceil(Math.sqrt(count)), count));
++      const rows = Math.ceil(count / cols);
++      if (rows * cell > 16384) throw new RangeError(`ThreeRT.os.photos.atlas: ${count} cells of ${cell} px do not fit 16384 px`);
++      n.atlas(list, cell, cols, options.crop !== false, !!options.network, (id, w, h, missingBuf) => {
++        if (!id) { reject(new Error("ThreeRT.os.photos.atlas: could not draw the atlas")); return; }
++        const m = new Uint8Array(missingBuf);
++        const missing = new Set<number>();
++        for (let k = 0; k < m.length; k++) if (m[k]) missing.add(k);
++        resolve({
++          image: bitmap(id, w, h), cell, cols, rows, count, missing,
++          uv(k: number) {
++            const cx = k % cols, cy = Math.floor(k / cols);
++            return [(cx * cell) / w, (cy * cell) / h, ((cx + 1) * cell) / w, ((cy + 1) * cell) / h];
++          },
++        });
++      });
++    }),
++
++    depth: (i, options = {}) => call("depth", (n, resolve) => {
++      n.depth(index(i, "depth"), (options.mattes ?? []).join(","), options.network !== false, (buf, w, h, infoJson, mattesJson, ...matteBufs) => {
++        if (!buf) { resolve(null); return; }
++        const info = parse<{ kind: PhotoDepth["kind"]; min: number; max: number; photoWidth: number; photoHeight: number; mattes: PhotoMatteName[] }>(infoJson, { kind: "disparity", min: 0, max: 1, photoWidth: 0, photoHeight: 0, mattes: [] });
++        const metas = parse<{ name: PhotoMatteName; width: number; height: number }[]>(mattesJson, []);
++        const mattes: PhotoDepth["mattes"] = {};
++        metas.forEach((m, k) => { mattes[m.name] = { width: m.width, height: m.height, data: new Uint8Array(matteBufs[k]) }; });
++        resolve({ width: w, height: h, data: new Float32Array(buf), kind: info.kind, min: info.min, max: info.max, photoWidth: info.photoWidth, photoHeight: info.photoHeight, available: info.mattes, mattes });
++      });
++    }),
++
++    live: (i, options = {}) => frames(i, false, options),
++    video: (i, options = {}) => frames(i, true, options),
++
++    metadata: (i, options = {}) => call("metadata", (n, resolve) => {
++      n.metadata(index(i, "metadata"), options.network !== false, (json) => resolve(parse<PhotoMetadata>(json, {})));
++    }),
++
++    async analyze(indices, options) {
++      const nat = need("analyze");
++      const list = u32(indices);
++      const features = new Set(options.features);
++      let mask = 0;
++      for (const f of features) mask |= FEATURE_BITS[f] ?? 0;
++      const size = Math.max(32, Math.min(2048, Math.round(options.size ?? 360)));
++      const batch = Math.max(1, Math.round(options.batch ?? 64));
++      const parts: PhotoAnalysis[] = [];
++      for (let s = 0; s < list.length || (s === 0 && parts.length === 0); s += batch) {
++        const part = list.subarray(s, s + batch);
++        const a = await new Promise<PhotoAnalysis>((resolve, reject) => {
++          nat.analyze(part, mask, size, !!options.network, (buf, dim, labels) => {
++            if (!buf) { reject(new Error("ThreeRT.os.photos.analyze failed")); return; }
++            resolve(readAnalysis(buf, part.length, dim, labels, features));
++          });
++        });
++        parts.push(a);
++        options.onProgress?.(Math.min(list.length, s + part.length), list.length);
++        if (!list.length) break;
++      }
++      return joinAnalyses(parts, features);
++    },
++  };
++
++  function frames(i: number, video: boolean, options: { maxSize?: number; fps?: number; start?: number; maxFrames?: number; network?: boolean }) {
++    const what = video ? "video" : "live";
++    return call<PhotoFrames | null>(what, (n, resolve) => {
++      n.frames(index(i, what), video, Math.round(options.maxSize ?? 512), options.fps ?? 15, options.start ?? 0, Math.round(options.maxFrames ?? (video ? 90 : 60)), options.network !== false, (infoJson, w, h, ...ids) => {
++        const info = parse<{ fps: number; duration: number; count: number; still: number } | null>(infoJson, null);
++        if (!info || !ids.length) { resolve(null); return; }
++        resolve({ frames: ids.map((id) => bitmap(id, w, h)), fps: info.fps, duration: info.duration, still: info.still });
++      });
++    });
++  }
++
++  return photos;
++}
+diff --git a/tools/runtime/test/photos.test.ts b/tools/runtime/test/photos.test.ts
+new file mode 100644
+index 0000000..1234e44
+--- /dev/null
++++ b/tools/runtime/test/photos.test.ts
+@@ -0,0 +1,240 @@
++// ThreeRT.os.photos over a fake `__native.os.photos`: the library's columns, select / indexOf,
++// albums as member views, the atlas's UV map, depth + mattes, frames as ImageBitmaps, analysis in
++// batches joined back together, access names, and NotSupportedError without the native module.
++import { describe, it } from "node:test";
++import assert from "node:assert/strict";
++import { createPhotos, PhotoFlag } from "../../../runtime/js/photos.ts";
++import { createOS } from "../../../runtime/js/os.ts";
++
++class FakeBitmap {
++  _imageId: number; width: number; height: number;
++  constructor(id: number, w: number, h: number) { this._imageId = id; this.width = w; this.height = h; }
++  close() {}
++}
++(globalThis as any).ImageBitmap = FakeBitmap;
++
++/** the native library layout (runtime/crates/os/src/photos.m) */
++function libraryBuffer(rows: { id: string; t: number; lat?: number; lon?: number; w: number; h: number; dur?: number; flags: number }[]): ArrayBuffer {
++  const n = rows.length;
++  const ids = new TextEncoder().encode(rows.map((r) => r.id).join("\n"));
++  const head = (8 + ids.length + 7) & ~7;
++  const buf = new ArrayBuffer(head + n * (8 + 8 + 4 * 7));
++  const dv = new DataView(buf);
++  dv.setUint32(0, n, true);
++  dv.setUint32(4, ids.length, true);
++  new Uint8Array(buf, 8, ids.length).set(ids);
++  let off = head;
++  const col = <T extends Float64Array | Float32Array | Uint32Array>(C: new (b: ArrayBuffer, o: number, n: number) => T, bytes: number, f: (r: (typeof rows)[number]) => number) => {
++    const a = new C(buf, off, n);
++    rows.forEach((r, i) => { a[i] = f(r); });
++    off += n * bytes;
++  };
++  col(Float64Array, 8, (r) => r.t);
++  col(Float64Array, 8, (r) => r.t + 1);
++  col(Float32Array, 4, (r) => r.lat ?? NaN);
++  col(Float32Array, 4, (r) => r.lon ?? NaN);
++  col(Float32Array, 4, () => NaN);
++  col(Uint32Array, 4, (r) => r.w);
++  col(Uint32Array, 4, (r) => r.h);
++  col(Float32Array, 4, (r) => r.dur ?? 0);
++  col(Uint32Array, 4, (r) => r.flags);
++  return buf;
++}
++
++const ROWS = [
++  { id: "A/L0/001", t: Date.UTC(2017, 3, 1), lat: 24.5, lon: 118.1, w: 4032, h: 3024, flags: PhotoFlag.favorite | PhotoFlag.live },
++  { id: "B/L0/001", t: Date.UTC(2019, 6, 2), w: 1170, h: 2532, flags: PhotoFlag.screenshot },
++  { id: "C/L0/001", t: Date.UTC(2023, 9, 3), lat: 35.7, lon: 139.8, w: 3024, h: 4032, flags: PhotoFlag.portrait },
++  { id: "D/L0/001", t: Date.UTC(2026, 1, 4), w: 1920, h: 1080, dur: 12.5, flags: PhotoFlag.video },
++];
++
++function fakeNative() {
++  const calls: string[] = [];
++  const native: NativePhotos = {
++    access: () => 3,
++    requestAccess: (cb) => cb(3),
++    library: (hidden, cb) => { calls.push(`library ${hidden}`); cb(libraryBuffer(ROWS), 12.5); },
++    albums: (cb) => cb(JSON.stringify([
++      { id: "x", title: "Trip", kind: "album", subtype: 2, count: 2, offset: 0, start: 1, end: 2 },
++      { id: "y", title: "Favorites", kind: "smart", subtype: 203, count: 1, offset: 2, start: null, end: null },
++    ]), new Uint32Array([0, 2, 0]).buffer),
++    atlas: (idx, cell, cols, crop, network, cb) => {
++      calls.push(`atlas ${Array.from(idx)} ${cell} ${cols} ${crop} ${network}`);
++      const missing = new Uint8Array(idx.length);
++      missing[idx.length - 1] = 1;
++      cb(9, cols * cell, Math.ceil(idx.length / cols) * cell, missing.buffer);
++    },
++    image: (index, max, square, network, cb) => { calls.push(`image ${index} ${max} ${square} ${network}`); cb(index === 99 ? 0 : 5, square ? max : max, square ? max : Math.round(max * 0.75)); },
++    depth: (index, mattes, network, cb) => {
++      calls.push(`depth ${index} ${mattes} ${network}`);
++      if (index !== 2) { cb(null, 0, 0, "null", "[]"); return; }
++      const d = new Float32Array([0, 0.5, 1, 0.25]);
++      cb(d.buffer, 2, 2, JSON.stringify({ kind: "disparity", min: 0.1, max: 2, photoWidth: 3024, photoHeight: 4032, mattes: ["person", "sky"] }),
++        JSON.stringify([{ name: "person", width: 2, height: 1 }]), new Uint8Array([255, 0]).buffer);
++    },
++    metadata: (_i, _n, cb) => cb(JSON.stringify({ camera: "Phone", heading: 90 })),
++    frames: (index, video, max, fps, start, maxFrames, network, cb) => {
++      calls.push(`frames ${index} ${video} ${max} ${fps} ${start} ${maxFrames} ${network}`);
++      cb(JSON.stringify({ fps, duration: 3, count: 3, still: 1 }), 64, 48, 11, 12, 13);
++    },
++    analyze: (idx, mask, size, network, cb) => {
++      calls.push(`analyze ${Array.from(idx)} ${mask} ${size} ${network}`);
++      const n = idx.length, pad4 = (n + 3) & ~3, dim = mask & 4 ? 2 : 0;
++      const len = n * 4 + pad4 + pad4 * 2 + n * 4 + n * 12 + n * 192 + n * 16 + n * 4 + pad4 + n * dim * 4;
++      const buf = new ArrayBuffer(len);
++      const aest = new Float32Array(buf, 0, n);
++      const util = new Uint8Array(buf, n * 4, n);
++      for (let k = 0; k < n; k++) { aest[k] = idx[k] / 10; util[k] = idx[k] % 2; }
++      const okOff = n * 4 + pad4 + pad4 * 2 + n * 4 + n * 12 + n * 192 + n * 16 + n * 4;
++      new Uint8Array(buf, okOff, n).fill(1);
++      const feat = new Float32Array(buf, okOff + pad4, n * dim);
++      for (let k = 0; k < n * dim; k++) feat[k] = idx[Math.floor(k / dim)];
++      cb(buf, dim, mask & 1 ? JSON.stringify(Array.from(idx, (i) => [[`label${i}`, 0.9]])) : null);
++    },
++  };
++  return { native, calls };
++}
++
++describe("ThreeRT.os.photos", () => {
++  it("takes the ids as text when the host decoded them, and splits them only when asked", async () => {
++    const { native } = fakeNative();
++    native.library = (_hidden, cb) => cb(libraryBuffer(ROWS), 3, ROWS.map((r) => r.id).join("\n"));
++    const lib = await createPhotos(native).library();
++    assert.equal(lib.count, 4);
++    assert.deepEqual(lib.ids, ROWS.map((r) => r.id));
++    assert.equal(lib.ids, lib.ids, "split once");
++    assert.equal(lib.indexOf(ROWS[2].id), 2);
++  });
++
++  it("reads the library's columns and filters them", async () => {
++    const { native, calls } = fakeNative();
++    const p = createPhotos(native);
++    assert.equal(p.available, true);
++    assert.equal(p.access(), "authorized");
++    const lib = await p.library();
++    assert.deepEqual(calls, ["library false"]);
++    assert.equal(lib.count, 4);
++    assert.deepEqual(lib.ids, ROWS.map((r) => r.id));
++    assert.equal(lib.elapsed, 12.5);
++    assert.equal(lib.time[2], ROWS[2].t);
++    assert.equal(lib.width[1], 1170);
++    assert.ok(Math.abs(lib.lat[0] - 24.5) < 1e-5);
++    assert.ok(Number.isNaN(lib.lat[1]));
++    assert.equal(lib.duration[3], 12.5);
++    assert.ok(lib.is(0, "live") && lib.is(0, "favorite") && !lib.is(0, "video"));
++    assert.ok(lib.hasLocation(2) && !lib.hasLocation(3));
++    assert.equal(lib.indexOf("C/L0/001"), 2);
++    assert.equal(lib.indexOf("nope"), -1);
++    assert.deepEqual(Array.from(lib.select({ without: ["screenshot", "video"] })), [0, 2]);
++    assert.deepEqual(Array.from(lib.select({ with: ["portrait"] })), [2]);
++    assert.deepEqual(Array.from(lib.select({ located: true })), [0, 2]);
++    assert.deepEqual(Array.from(lib.select({ from: Date.UTC(2019, 0, 1), to: Date.UTC(2024, 0, 1) })), [1, 2]);
++  });
++
++  it("gives albums their members as index views", async () => {
++    const p = createPhotos(fakeNative().native);
++    const albums = await p.albums();
++    assert.equal(albums.length, 2);
++    assert.deepEqual(Array.from(albums[0].members), [0, 2]);
++    assert.deepEqual(Array.from(albums[1].members), [0]);
++    assert.equal(albums[1].kind, "smart");
++    assert.equal(albums[1].start, null);
++  });
++
++  it("lays out an atlas and reports missing cells", async () => {
++    const { native, calls } = fakeNative();
++    const p = createPhotos(native);
++    const a = await p.atlas([0, 2, 3], { cell: 32, cols: 2 });
++    assert.equal(calls[0], "atlas 0,2,3 32 2 true false");
++    assert.equal(a.rows, 2);
++    assert.equal(a.image.width, 64);
++    assert.deepEqual([...a.missing], [2]);
++    assert.deepEqual(a.uv(1), [0.5, 0, 1, 0.5]);
++    assert.deepEqual(a.uv(2), [0, 0.5, 0.5, 1]);
++    await assert.rejects(p.atlas([]), RangeError);
++    await assert.rejects(p.atlas(new Array(20000).fill(0), { cell: 1024 }), RangeError);
++  });
++
++  it("adopts pictures and frames as ImageBitmaps", async () => {
++    const { native, calls } = fakeNative();
++    const p = createPhotos(native);
++    const img = await p.image(2, { maxSize: 1000 });
++    assert.ok(img instanceof FakeBitmap);
++    assert.equal((img as any)._imageId, 5);
++    const th = await p.thumbnail(0);
++    assert.equal(th.width, 256);
++    assert.equal(calls[1], "image 0 256 true true");
++    await assert.rejects(p.image(99), /no picture/);
++    await assert.rejects(p.image(-1), RangeError);
++    const f = await p.live(0, { fps: 10 });
++    assert.equal(f!.frames.length, 3);
++    assert.equal(f!.still, 1);
++    assert.equal((f!.frames[2] as any)._imageId, 13);
++    await p.video(3, { start: 2, maxFrames: 5 });
++    assert.equal(calls.at(-1), "frames 3 true 512 15 2 5 true");
++  });
++
++  it("reads depth and the mattes asked for", async () => {
++    const p = createPhotos(fakeNative().native);
++    assert.equal(await p.depth(0), null);
++    const d = await p.depth(2, { mattes: ["person"] });
++    assert.ok(d);
++    assert.equal(d.width, 2);
++    assert.deepEqual(Array.from(d.data), [0, 0.5, 1, 0.25]);
++    assert.deepEqual(d.available, ["person", "sky"]);
++    assert.equal(d.photoHeight, 4032);
++    assert.deepEqual(Array.from(d.mattes.person!.data), [255, 0]);
++    assert.equal(d.mattes.sky, undefined);
++    assert.deepEqual(await p.metadata(0), { camera: "Phone", heading: 90 });
++  });
++
++  it("analyzes in batches and joins the columns", async () => {
++    const { native, calls } = fakeNative();
++    const p = createPhotos(native);
++    const progress: number[] = [];
++    const a = await p.analyze([0, 1, 2, 3, 4], { features: ["aesthetics", "featurePrint", "labels"], batch: 2, onProgress: (d) => progress.push(d) });
++    assert.deepEqual(calls, ["analyze 0,1 7 360 false", "analyze 2,3 7 360 false", "analyze 4 7 360 false"]);
++    assert.deepEqual(progress, [2, 4, 5]);
++    assert.equal(a.count, 5);
++    assert.deepEqual(Array.from(a.aesthetics!).map((v) => Math.round(v * 10)), [0, 1, 2, 3, 4]);
++    assert.deepEqual(Array.from(a.utility!), [0, 1, 0, 1, 0]);
++    assert.equal(a.featurePrint!.dim, 2);
++    assert.deepEqual(Array.from(a.featurePrint!.data), [0, 0, 1, 1, 2, 2, 3, 3, 4, 4]);
++    assert.deepEqual(a.labels![4], [["label4", 0.9]]);
++    assert.deepEqual(Array.from(a.ok), [1, 1, 1, 1, 1]);
++    assert.equal(a.color, undefined);
++    const one = await p.analyze([3], { features: ["color"] });
++    assert.equal(one.color!.length, 3);
++    assert.equal(one.aesthetics, undefined);
++  });
++
++  it("watches the permission for changes", async () => {
++    let state = 0;
++    const p = createPhotos({ ...fakeNative().native, access: () => state });
++    const seen: string[] = [];
++    const stop = p.watchAccess((a) => seen.push(a), 100);
++    state = 3;
++    await new Promise((r) => setTimeout(r, 250));
++    stop();
++    state = 2;
++    await new Promise((r) => setTimeout(r, 150));
++    assert.deepEqual(seen, ["authorized"]);
++  });
++
++  it("names every access state", () => {
++    const names = [-2, 0, 1, 2, 3, 4].map((s) => createPhotos({ ...fakeNative().native, access: () => s }).access());
++    assert.deepEqual(names, ["unavailable", "notDetermined", "restricted", "denied", "authorized", "limited"]);
++  });
++
++  it("rejects with NotSupportedError without the native module, and ThreeRT.os mounts it by provider", async () => {
++    const p = createPhotos(undefined);
++    assert.equal(p.available, false);
++    assert.equal(p.access(), "unavailable");
++    await assert.rejects(p.library(), (e: Error) => e.name === "NotSupportedError");
++    const info = () => JSON.stringify({ platform: "macos", version: "26", providers: ["photos"] });
++    const withPhotos = createOS({ info, photos: fakeNative().native } as unknown as NativeOS);
++    assert.equal(withPhotos.photos.available, true);
++    const without = createOS({ info: () => JSON.stringify({ platform: "macos", version: "26", providers: [] }), photos: fakeNative().native } as unknown as NativeOS);
++    assert.equal(without.photos.available, false);
++  });
++});
+diff --git a/webgpu/src/image.rs b/webgpu/src/image.rs
+index f85642a..4af3f5d 100644
+--- a/webgpu/src/image.rs
++++ b/webgpu/src/image.rs
+@@ -92,6 +92,42 @@ pub fn convert(src: &Source, p: &CopyParams, format: F) -> Result<Vec<u8>, Strin
+         return Err(format!("copyExternalImageToTexture: source region {ox},{oy} {w}x{h} exceeds the {}x{} source", src.width, src.height));
+     }
+     let mut out = vec![0u8; w as usize * h as usize * bpt];
++    // fast path for 8-bit RGBA / BGRA destinations: a row whose alpha needs no conversion (the
++    // premultiplication matches, or every pixel is opaque, as in photos) is a copy or a swizzle
++    // (~0.5 ns a pixel instead of ~10: a 12-megapixel photo no longer holds the frame 120 ms)
++    if matches!(format, F::Rgba8Unorm | F::Rgba8UnormSrgb | F::Bgra8Unorm | F::Bgra8UnormSrgb) {
++        let bgra = matches!(format, F::Bgra8Unorm | F::Bgra8UnormSrgb);
++        let same = src.premultiplied == p.dst_premultiplied;
++        let rw = w as usize * 4;
++        for y in 0..h {
++            let sy = if p.flip_y { src.height - 1 - (oy + y) } else { oy + y } as usize;
++            let start = sy * src.stride + ox as usize * 4;
++            let row = &src.data[start..start + rw];
++            let dst = &mut out[y as usize * rw..(y as usize + 1) * rw];
++            if same || row.chunks_exact(4).all(|q| q[3] == 255) {
++                if bgra {
++                    for (o, q) in dst.chunks_exact_mut(4).zip(row.chunks_exact(4)) {
++                        o.copy_from_slice(&[q[2], q[1], q[0], q[3]]);
++                    }
++                } else {
++                    dst.copy_from_slice(row);
++                }
++                continue;
++            }
++            for (o, q) in dst.chunks_exact_mut(4).zip(row.chunks_exact(4)) {
++                let (mut r, mut g, mut b, a) = (q[0], q[1], q[2], q[3]);
++                if src.premultiplied && a != 0 && a != 255 {
++                    let un = |c: u8| ((c as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8;
++                    (r, g, b) = (un(r), un(g), un(b));
++                } else if !src.premultiplied && a != 255 {
++                    let pm = |c: u8| ((c as u32 * a as u32 + 127) / 255) as u8;
++                    (r, g, b) = (pm(r), pm(g), pm(b));
++                }
++                o.copy_from_slice(&if bgra { [b, g, r, a] } else { [r, g, b, a] });
++            }
++        }
++        return Ok(out);
++    }
+     let mut px = [0f32; 4];
+     for y in 0..h {
+         // flipY flips the source image; the origin addresses the flipped image
+@@ -265,4 +301,15 @@ mod tests {
+         let out = convert(&src, &CopyParams { origin: (0, 0), flip_y: false, size: (2, 1), dst_premultiplied: true }, F::Rgba8Unorm).unwrap();
+         assert_eq!(out, vec![0, 0, 0, 0, 51, 51, 51, 51]);
+     }
++
++    #[test]
++    fn opaque_rows_copy_with_stride_flip_and_swizzle() {
++        // 3x2 opaque (a photo) in rows padded to 16 bytes; region (1,0) 2x2
++        let data = [1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 0, 0, 0, 0, 11, 12, 13, 255, 14, 15, 16, 255, 17, 18, 19, 255, 0, 0, 0, 0];
++        let src = Source { width: 3, height: 2, stride: 16, data: &data, premultiplied: true };
++        let p = CopyParams { origin: (1, 0), flip_y: false, size: (2, 2), dst_premultiplied: false };
++        assert_eq!(convert(&src, &p, F::Rgba8Unorm).unwrap(), vec![4, 5, 6, 255, 7, 8, 9, 255, 14, 15, 16, 255, 17, 18, 19, 255]);
++        let f = convert(&src, &CopyParams { flip_y: true, ..p }, F::Bgra8UnormSrgb).unwrap();
++        assert_eq!(f, vec![16, 15, 14, 255, 19, 18, 17, 255, 6, 5, 4, 255, 9, 8, 7, 255]);
++    }
+ }

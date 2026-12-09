@@ -1,0 +1,28 @@
+{
+  "id": "meridian",
+  "name": "Meridian",
+  "title": "Meridian 经纬",
+  "version": "0.1.0",
+  "kind": "app",
+  "renderer": "webgpu",
+  "engine": "three",
+  "summary": "Your photos on the globe where you took them; replay a trip.",
+  "targets": {
+    "desktop": {
+      "platforms": [
+        "macos"
+      ],
+      "window": "app",
+      "bundleId": "dev.threert.meridian",
+      "sign": "development",
+      "plist": {
+        "NSPhotoLibraryUsageDescription": "Meridian shows your photo library. Your photos stay on this Mac.",
+        "LSApplicationCategoryType": "public.app-category.photography"
+      }
+    }
+  },
+  "formFactors": [
+    "desktop"
+  ],
+  "icon": "brand/icon.png"
+}

@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Meridian · 经纬 app icon (original). Night sky square; a globe with its graticule, one golden
+       meridian, and a journey arc lifting off between two lit places. -->
+  <defs>
+    <radialGradient id="bg" cx="0.5" cy="0.3" r="0.85">
+      <stop offset="0" stop-color="#1b2748"/>
+      <stop offset="0.55" stop-color="#0b1124"/>
+      <stop offset="1" stop-color="#04060c"/>
+    </radialGradient>
+    <radialGradient id="sphere" cx="0.36" cy="0.3" r="0.78">
+      <stop offset="0" stop-color="#3a64a6"/>
+      <stop offset="0.45" stop-color="#173058"/>
+      <stop offset="0.85" stop-color="#0a1428"/>
+      <stop offset="1" stop-color="#070c19"/>
+    </radialGradient>
+    <radialGradient id="atmo" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0.84" stop-color="#6fb2ff" stop-opacity="0"/>
+      <stop offset="0.9" stop-color="#7cbaff" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#6fb2ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow">
+      <stop offset="0" stop-color="#fff6e6"/>
+      <stop offset="0.22" stop-color="#ffd590" stop-opacity="0.95"/>
+      <stop offset="0.55" stop-color="#ffc56e" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#ffc56e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="arc" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffd590"/>
+      <stop offset="1" stop-color="#fff6e6"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#000" flood-opacity="0.38"/>
+    </filter>
+    <clipPath id="square"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    <clipPath id="globe"><circle cx="512" cy="530" r="262"/></clipPath>
+  </defs>
+  <g filter="url(#shadow)"><rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/></g>
+  <g clip-path="url(#square)">
+    <g fill="#dfe8ff">
+      <circle cx="222" cy="214" r="3.2" opacity="0.8"/><circle cx="318" cy="168" r="2.2" opacity="0.6"/>
+      <circle cx="760" cy="196" r="2.8" opacity="0.7"/><circle cx="842" cy="316" r="2" opacity="0.5"/>
+      <circle cx="186" cy="402" r="2" opacity="0.5"/><circle cx="868" cy="610" r="2.4" opacity="0.5"/>
+      <circle cx="170" cy="760" r="2.6" opacity="0.45"/><circle cx="640" cy="150" r="2" opacity="0.5"/>
+    </g>
+    <circle cx="512" cy="530" r="300" fill="url(#atmo)"/>
+    <circle cx="512" cy="530" r="262" fill="url(#sphere)"/>
+    <g clip-path="url(#globe)" fill="none">
+      <g stroke="#a9c0f0" stroke-opacity="0.2" stroke-width="3.5">
+        <ellipse cx="512" cy="530" rx="196" ry="262"/>
+        <ellipse cx="512" cy="530" rx="250" ry="262"/>
+        <line x1="512" y1="268" x2="512" y2="792"/>
+        <ellipse cx="512" cy="400" rx="236" ry="62"/>
+        <ellipse cx="512" cy="660" rx="236" ry="62"/>
+      </g>
+      <ellipse cx="512" cy="530" rx="262" ry="80" stroke="#f4efe6" stroke-opacity="0.32" stroke-width="5"/>
+      <ellipse cx="512" cy="530" rx="112" ry="262" stroke="#ffc56e" stroke-width="16" transform="rotate(-16 512 530)"/>
+    </g>
+    <circle cx="512" cy="530" r="262" fill="none" stroke="#f4efe6" stroke-opacity="0.9" stroke-width="9"/>
+    <!-- the journey: from a place on the meridian up and over to the east -->
+    <path d="M 404 628 C 400 420 560 300 702 352" fill="none" stroke="url(#arc)" stroke-width="15" stroke-linecap="round"/>
+    <circle cx="404" cy="628" r="66" fill="url(#glow)"/>
+    <circle cx="702" cy="352" r="84" fill="url(#glow)"/>
+    <circle cx="404" cy="628" r="13" fill="#fff6e6"/>
+    <circle cx="702" cy="352" r="17" fill="#fff6e6"/>
+  </g>
+</svg>

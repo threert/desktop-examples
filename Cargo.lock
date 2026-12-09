@@ -106,6 +106,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
+name = "atrium"
+version = "0.1.0"
+dependencies = [
+ "threert-desktop",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -397,6 +404,13 @@ name = "cursor-icon"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
+
+[[package]]
+name = "diorama"
+version = "0.1.0"
+dependencies = [
+ "threert-desktop",
+]
 
 [[package]]
 name = "dispatch"
@@ -1013,6 +1027,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian"
+version = "0.1.0"
+dependencies = [
+ "threert-desktop",
+]
+
+[[package]]
 name = "metal"
 version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1055,6 +1076,13 @@ checksum = "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b"
 dependencies = [
  "num-traits",
  "pxfm",
+]
+
+[[package]]
+name = "myriad"
+version = "0.1.0"
+dependencies = [
+ "threert-desktop",
 ]
 
 [[package]]
@@ -2259,6 +2287,7 @@ dependencies = [
  "serde_json",
  "threert-canvas2d",
  "threert-jsc",
+ "threert-os",
  "threert-rt",
  "threert-webgpu",
  "wgpu",
@@ -2277,6 +2306,7 @@ name = "threert-os"
 version = "0.1.0"
 dependencies = [
  "block2 0.6.2",
+ "cc",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
