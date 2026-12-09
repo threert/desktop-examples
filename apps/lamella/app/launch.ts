@@ -43,8 +43,8 @@ export function launchParams(t: number): { sim: Partial<SimParams>; keyI: number
   return {
     sim: {
       // the colour bands come back up mid-take, then the film thins to gold and black
-      bottom: track(t, [[0, 0.4], [12, 0.42], [17, 0.52], [22, 0.5], [28, 0.44]]),
-      gamma: track(t, [[0, 2.4], [16, 2.3], [28, 3.2]]),
+      bottom: track(t, [[0, 0.42], [10, 0.48], [15, 0.68], [21, 0.62], [27, 0.46]]),
+      gamma: track(t, [[0, 2.4], [16, 2.3], [28, 2.9]]),
       regen: track(t, [[0, 0.5], [10, 0.6], [14, 0.66], [24, 0.62], [28, 0.5]]),
       buoyancy: track(t, [[0, 38], [14, 42], [28, 40]]),
     },

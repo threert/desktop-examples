@@ -88,12 +88,8 @@ export interface SimParams {
   /** how strongly the film relaxes to its profile inside (1/s) and at the frame (1/s); drainage:
    *  extra relaxation at the top, where a vertical film thins fastest (1/s) */
   relax: number; edgeRelax: number; drain: number;
-  /** a fresh film drains from the top down: above a front that sweeps down the screen it relaxes
-   *  to its profile at this rate (1/s); below it is still thick and pale. The colours develop in a
-   *  band at the front. */
+  /** a fresh film drains fast for its first seconds, from the top (1/s, decaying) */
   fresh: number;
-  /** the front's delay (s) and speed (screen heights per second) */
-  frontDelay: number; frontSpeed: number;
   /** marginal regeneration: how much of the bottom edge sheds thin film, and how thin (µm) */
   regen: number; regenThin: number;
   /** a slow ambient swirl (cells/s) */
@@ -105,9 +101,9 @@ export interface SimParams {
 export const DEFAULT_PARAMS: SimParams = {
   top: 0.005, bottom: 0.42, gamma: 2.4, rim: 0,
   buoyancy: 40, vorticity: 0.35, damping: 0.18,
-  relax: 0.03, edgeRelax: 0.15, drain: 0.6, fresh: 2.6, frontDelay: 0.5, frontSpeed: 0.36,
-  regen: 0.7, regenThin: 0.002, diffuse: 0.03,
-  wind: 5,
+  relax: 0.03, edgeRelax: 0, drain: 0.6, fresh: 1.7,
+  regen: 0.65, regenThin: 0.002, diffuse: 0.03,
+  wind: 4,
 };
 
 export class FilmSim {
@@ -133,7 +129,7 @@ export class FilmSim {
     pthin: uniform(0),
     top: uniform(0), bottom: uniform(0), gamma: uniform(0), rim: uniform(0),
     buoy: uniform(0), vort: uniform(0), damp: uniform(0), relax: uniform(0), edgeRelax: uniform(0),
-    regen: uniform(0), regenThin: uniform(0), wind: uniform(0), drain: uniform(0), fresh: uniform(0), diffuse: uniform(0), front: uniform(-1),
+    regen: uniform(0), regenThin: uniform(0), wind: uniform(0), drain: uniform(0), fresh: uniform(0), diffuse: uniform(0),
     /** init: extra thickness for a fresh film (µm), and its lumpiness */
     initExtra: uniform(0.4),
   };
@@ -271,11 +267,8 @@ export class FilmSim {
         // relax towards the resting profile: gently inside, strongly at the frame
         const prof = profile(uv);
         const e = min(min(uv.x, uv.x.oneMinus()).mul(aspect), min(uv.y, uv.y.oneMinus()));
-        const fy = uv.y.add(noiseLib({ p: vec2(uv.x.mul(aspect).mul(3), u.seed) }).sub(0.5).mul(0.06));
         const k = u.relax.add(u.edgeRelax.mul(exp(e.mul(-110)))).add(u.drain.mul(uv.y.oneMinus().pow(3)))
-          // the draining front, wavy, sweeping down: fast drainage in a band just above it (behind it
-          // the film is already drained and moves freely)
-          .add(u.fresh.mul(smoothstep(u.front.add(0.05), u.front.sub(0.05), fy)).mul(exp(max(u.front.sub(fy), 0).mul(-3.5))));
+          .add(u.fresh.mul(exp(u.time.mul(-0.6))).mul(uv.y.mul(-0.45).add(1)));
         h.assign(mix(h, prof, float(1).sub(exp(k.mul(u.dt).negate()))));
         // marginal regeneration: thin film pulled out of the bottom border (and the lower sides) in
         // patches that come and go; they rise as plumes
@@ -327,17 +320,33 @@ export class FilmSim {
     u.buoy.value = p.buoyancy; u.vort.value = p.vorticity; u.damp.value = p.damping;
     u.relax.value = p.relax; u.edgeRelax.value = p.edgeRelax;
     u.regen.value = p.regen; u.regenThin.value = p.regenThin; u.wind.value = p.wind; u.drain.value = p.drain; u.fresh.value = p.fresh; u.diffuse.value = p.diffuse;
-    // the front (uv y; below -0.1 nothing has drained yet, past 1.1 everything has)
-    u.front.value = time < p.frontDelay ? -0.2 : Math.min(1.3, -0.1 + (time - p.frontDelay) * p.frontSpeed);
   }
 
   /** A fresh film: still, thick and lumpy (it drains into its profile over the next seconds). */
-  reset(renderer: THREE.WebGPURenderer, seed: number, extra = 0.4) {
+  reset(renderer: THREE.WebGPURenderer, seed: number, extra = 1.7) {
     this.u.seed.value = seed;
     this.u.initExtra.value = extra;
     this.sync(0, 1 / 120);
     renderer.compute(this.init);
     this.steps = 0;
+  }
+
+  /** Run the film for `seconds` out of sight: what shows is a film that has drained and come
+   *  alive, not a fresh one (whose thick film runs through every interference order at once, a
+   *  rainbow). */
+  warm(renderer: THREE.WebGPURenderer, seconds: number, dt = 1 / 120) {
+    this.pointer(null, null, new THREE.Vector2(), 0, 0);
+    // a second of steps per compute() call: each call is one command buffer, and the runtime
+    // submits them at the frame's end, so a thousand separate calls before a frame would run out
+    // of Metal's in-flight command buffers (64) and wait forever
+    const n = Math.round(seconds / dt), batch = 120;
+    const one = [...this.velStep, ...this.thkStep];
+    for (let i = 0; i < n; i += batch) {
+      const k = Math.min(batch, n - i);
+      this.sync(i * dt, dt);
+      renderer.compute(Array.from({ length: k }, () => one).flat());
+      this.steps += k;
+    }
   }
 
   /** The pointer for the next step: its path p0 → p1 (uv), its speed (uv/s), and how hard it drags. */

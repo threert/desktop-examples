@@ -26,7 +26,7 @@ fn lm_geom(uv: vec2f, h0: f32, grad: vec2f, asp: f32, t: f32, bulge: f32, ripple
   // a forming film is thick just inside its growing rim; a bursting film gathers ahead of its rim
   if (br > 0.0) {
     let d = length(p - bo);
-    h += bthick * exp(-max(br - d, 0.0) * 9.0);
+    h += bthick * exp(-max(br - d, 0.0) * 34.0);
   }
   if (xr > 0.0) {
     let d = length(p - xo);

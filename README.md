@@ -3,8 +3,8 @@
 Apps built on [ThreeRT](https://github.com/meshy-dev/ThreeRT). Each one is a page written in TypeScript (three.js, or ThreeRT's
 own renderers) that runs in a small native host per platform: on the system JavaScriptCore and
 wgpu/Metal in one process, with no Chromium and no Node. Today the apps are macOS desktop apps,
-the everyday things of a desktop made in 3D: pets that live on it, and a screensaver made of the
-apps on your Mac. The repository is laid out for every platform ThreeRT runs on, desktops, phones,
+the everyday things of a desktop made in 3D: pets that live on it, and screensavers, one made of the
+apps on your Mac and one of a soap film. The repository is laid out for every platform ThreeRT runs on, desktops, phones,
 consoles and handhelds, and for both of its kinds of rendering: raster on WebGPU, and path tracing.
 
 | App | Kind | Renderer | Targets | |
@@ -14,6 +14,7 @@ consoles and handhelds, and for both of its kinds of rendering: raster on WebGPU
 | [Ferris](apps/ferris/README.md) | desk pet | webgpu · three.js | desktop (macOS) | the Rust crab, rigged, skinned and animated |
 | [Icon Remix](apps/iconremix/README.md) | screensaver | webgpu · three.js | desktop (macOS) | an interactive screensaver made of the apps on your Mac |
 | [Pocketling](apps/pocketling/README.md) | desk pet | webgpu · three.js | desktop (macOS) | Kevin Ngo's keychain toy with a little monster on its screen ([upstream](https://github.com/kevintngo/pocketling), MIT) |
+| [Lamella](apps/lamella/README.md) | screensaver | webgpu · three.js | desktop (macOS) | a soap film across your screen: thin-film interference on a live fluid, 120 Hz |
 
 ### Desk pets
 
@@ -22,7 +23,19 @@ consoles and handhelds, and for both of its kinds of rendering: raster on WebGPU
 | ![Helmet: the DamagedHelmet over a display stand](docs/helmet.jpg) | ![Pocketling: a teal keychain toy, its little red monster blushing on the screen](docs/pocketling.jpg) | ![Ferris: waving, dancing and asleep](docs/ferris.jpg) |
 | The classic glTF DamagedHelmet as a PBR desk toy: base colour, metal/roughness, normal, occlusion and emissive maps under image-based light. Turn it, spin it, it watches your cursor. Drawn by [lite](packages/lite/README.md), a small renderer that matches three.js pixel for pixel ([helmet-three](apps/helmet-three/README.md) is the same pet on three.js, the reference); `--scene astc` trades that for ASTC textures: 75 MB at rest, first frame in 60 ms. | Kevin Ngo's [Pocketling](https://github.com/kevintngo/pocketling), ported: a glossy keychain toy with a cel-shaded little monster on its LCD. Feed it, throw it a ball, put it to bed, rub the screen; it gets hungry and tired in real time and remembers. Drag it around the desktop and its ball chain swings. | Rust's mascot as a rigged 3D crab: 25 bones, explicit skin weights and 11 animation clips made by a Blender script, played by three.js's `AnimationMixer` with procedural gaze, blinks and turns on top. He waves hello, follows your pointer with his eyes, snaps the claw you click, dances on a double-click, paddles his legs when you pick him up, scuttles sideways along his patch of desk and falls asleep when left alone. |
 
-### Screensaver
+### Screensavers
+
+[**Lamella**](apps/lamella/README.md): a soap film stretched across your screen. Its colours are
+its thickness (thin-film interference, worked out per wavelength under a warm halogen key, so the
+first colours are cream, amber and ember on black film), and it is a live fluid. It drains under
+gravity, thin film rises from the bottom edge in plumes, your pointer stirs it, and a click bursts
+it back to your desktop. One full-screen shader and a GPU fluid simulation in three.js TSL, lit by
+your own desktop picture: a frame at the full resolution of a MacBook Pro's 120 Hz display costs
+3.2 ms. It is the
+first app on the desktop host's saver window: the whole screen at the screen-saver level, shown
+after the Mac has been idle (`--idle <s>`), transparent so it can grow out of the desktop.
+
+![Lamella: the film forming over the desktop; gold and teal plumes on black film; the pointer stirring it; the film bursting](docs/lamella.jpg)
 
 [**Icon Remix**](apps/iconremix/README.md): an interactive screensaver made of the apps on
 your Mac. Every app's icon rises out of your desktop and drifts in zero gravity. Moving the mouse

@@ -31,6 +31,7 @@ const os = (globalThis as any).ThreeRT?.os as {
 } | undefined;
 const now = () => performance.now() / 1000;
 const STEP = 1 / 120;
+const WARM = 10;    // s of film simulated out of sight before it shows
 const FORM = 2.2;   // s: the film forms
 const BURST = 0.95; // s: it bursts
 const launch = info.scene === "launch";
@@ -69,7 +70,8 @@ async function wallpaper(): Promise<{ tex: THREE.Texture; blur: THREE.Texture; a
     const c = new OffscreenCanvas(1024, 640);
     const g = c.getContext("2d")!;
     const gr = g.createLinearGradient(0, 0, 1024, 640);
-    gr.addColorStop(0, "#1d2b52"); gr.addColorStop(0.55, "#5a3d7a"); gr.addColorStop(1, "#d9825b");
+    // a calm graphite desk, lighter towards the bottom right
+    gr.addColorStop(0, "#202226"); gr.addColorStop(0.6, "#44464b"); gr.addColorStop(1, "#7d776d");
     g.fillStyle = gr; g.fillRect(0, 0, 1024, 640);
     tex = new THREE.CanvasTexture(c as unknown as HTMLCanvasElement);
     src = c;
@@ -154,7 +156,7 @@ async function main() {
 
   const state: ViewState = {
     time: 0, keyI: 0.5, fillI: 0.09, stripI: 0.9, accent, backDim: 0.014, bulge: 0.05, ripple: 0.0016, exposure: 1,
-    bloom: { o: new THREE.Vector2(0.5, 0.5), r: 0, dim: 0, thick: 0.35 },
+    bloom: { o: new THREE.Vector2(0.5, 0.5), r: 0, dim: 0, thick: 0.28 },
     burst: { o: new THREE.Vector2(0.5, 0.5), r: 0, age: 0, thick: 0.18 },
     cursor: { x: 0, y: 0, scale: 0, alpha: 0 },
     seed: 0,
@@ -175,11 +177,21 @@ async function main() {
   let pointerSeen = false;
   const setPhase = (p: Phase, at = now()) => { phase = p; phaseAt = at; };
 
+  /** A film, run for WARM seconds out of sight (the GPU does ~1200 steps in a few hundred ms). */
+  let prepared = false;
+  function prepare() {
+    const t = performance.now();
+    sim.params.top = DEFAULT_PARAMS.top;
+    sim.reset(renderer, seed);
+    sim.warm(renderer, WARM, STEP);
+    prepared = true;
+    console.log(`[lamella] film ${seed} prepared: ${WARM} s in ${(performance.now() - t).toFixed(0)} ms of JS`);
+  }
   /** `at`: page time it starts (the take: exactly on its cue, whatever the frame timing) */
   function form(origin: THREE.Vector2, at = now()) {
-    sim.params.top = DEFAULT_PARAMS.top;
-    sim.reset(renderer, seed, 2.8);
-    filmAt = at; simTime = 0;
+    if (!prepared) prepare();
+    prepared = false;
+    filmAt = at - WARM; simTime = WARM;
     state.bloom.o.copy(origin);
     state.bloom.r = 0; state.bloom.dim = 0;
     state.burst.r = 0;
@@ -277,6 +289,14 @@ async function main() {
     if (lastT) govern(t - lastT);
     lastT = t;
 
+    // left alone for minutes the film would settle into one look: its profile breathes slowly
+    // (periods of a minute or more), bringing the colour bands up and letting them drain again
+    if (!launch && phase !== "waiting") {
+      const ft = t - filmAt;
+      sim.params.bottom = DEFAULT_PARAMS.bottom + 0.1 * Math.sin(ft * 2 * Math.PI / 83) + 0.05 * Math.sin(ft * 2 * Math.PI / 37 + 1);
+      sim.params.gamma = DEFAULT_PARAMS.gamma + 0.35 * Math.sin(ft * 2 * Math.PI / 61 + 2);
+      sim.params.regen = DEFAULT_PARAMS.regen + 0.08 * Math.sin(ft * 2 * Math.PI / 47);
+    }
     // the take: its own clock from the first frame
     if (launch) {
       const lt = t - launchStart;
@@ -320,7 +340,7 @@ async function main() {
     if (phase === "forming" || phase === "live" || phase === "bursting") {
       const target = t - filmAt;
       let n = 0;
-      while (simTime + STEP <= target && (n < 4 || launch)) {
+      while (simTime + STEP <= target && n < (launch ? 24 : 4)) {
         // the pointer's stretch for this step: the take's scripted path, or the real pointer's track
         const ta = filmAt + simTime, tb = ta + STEP;
         const a = launch ? launchPointer(ta - launchStart) : track.at(ta), b = launch ? launchPointer(tb - launchStart) : track.at(tb);
@@ -328,7 +348,7 @@ async function main() {
           const v = new THREE.Vector2((b.x - a.x) / STEP, (b.y - a.y) / STEP);
           const sp = Math.hypot(v.x * W / H, v.y);
           if (sp > 1.6) v.multiplyScalar(1.6 / sp);
-          sim.pointer(new THREE.Vector2(a.x, a.y), new THREE.Vector2(b.x, b.y), v, 0.32, Math.min(1, Math.max(0, (sp - 0.35) * 1.2)), 0.055);
+          sim.pointer(new THREE.Vector2(a.x, a.y), new THREE.Vector2(b.x, b.y), v, 0.32, Math.min(0.45, Math.max(0, (sp - 0.5) * 0.6)), 0.055);
         } else sim.pointer(null, null, new THREE.Vector2(), 0, 0);
         sim.step(renderer, simTime, STEP);
         simTime += STEP; n++;
@@ -379,6 +399,8 @@ async function main() {
   // ---- start
   desktop.setFps(maxFps);
   if (launch) {
+    // the film runs its first seconds before the take's clock starts
+    prepare();
     launchStart = now();
     if (info.recording) desktop.record?.(true);
     desktop.setCursorVisible(false);
