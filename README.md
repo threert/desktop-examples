@@ -12,6 +12,7 @@ consoles and handhelds, and for both of its kinds of rendering: raster on WebGPU
 | [Hotline](apps/hotline/README.md) | desk pet | webgpu · three.js | desktop (macOS) · Electron baseline | a coding agent lives in a pink payphone |
 | [Helmet](apps/helmet/README.md) | desk pet | webgpu · lite | desktop (macOS) · Electron baseline | the DamagedHelmet as a PBR desk toy |
 | [Helmet (three.js)](apps/helmet-three/README.md) | desk pet | webgpu · three.js | desktop (macOS) · Electron baseline | the same pet on three.js: lite's pixel reference |
+| [Ferris](apps/ferris/README.md) | desk pet | webgpu · three.js | desktop (macOS) | the Rust crab, rigged, skinned and animated |
 | [Icon Remix](apps/iconremix/README.md) | screensaver | webgpu · three.js | desktop (macOS) | an interactive screensaver made of the apps on your Mac |
 | [Pocketling](apps/pocketling/README.md) | desk pet | webgpu · three.js | desktop (macOS) | Kevin Ngo's keychain toy with a little monster on its screen ([upstream](https://github.com/kevintngo/pocketling), MIT) |
 
@@ -21,6 +22,14 @@ consoles and handhelds, and for both of its kinds of rendering: raster on WebGPU
 |---|---|---|
 | ![Hotline: a pink payphone with a tiny office inside](docs/hotline.jpg) | ![Helmet: the DamagedHelmet over a display stand](docs/helmet.jpg) | ![Pocketling: a teal keychain toy, its little red monster blushing on the screen](docs/pocketling.jpg) |
 | A coding agent (Claude Code, Codex, Cursor Agent, or your own plugin) lives in a pink payphone: lift the receiver to talk, the dial is speed dial, the filing cabinet holds its workspace, memory and sessions. | The classic glTF DamagedHelmet as a PBR desk toy: base colour, metal/roughness, normal, occlusion and emissive maps under image-based light. Turn it, spin it, it watches your cursor. Drawn by [lite](packages/lite/README.md), a small renderer that matches three.js pixel for pixel ([helmet-three](apps/helmet-three/README.md) is the same pet on three.js, the reference); `--scene astc` trades that for ASTC textures: 75 MB at rest, first frame in 60 ms. | Kevin Ngo's [Pocketling](https://github.com/kevintngo/pocketling), ported: a glossy keychain toy with a cel-shaded little monster on its LCD. Feed it, throw it a ball, put it to bed, rub the screen; it gets hungry and tired in real time and remembers. Drag it around the desktop and its ball chain swings. |
+
+[**Ferris**](apps/ferris/README.md): Rust's mascot as a rigged 3D crab: 25 bones, explicit skin
+weights and 11 animation clips made by a Blender script, played by three.js's `AnimationMixer`
+with procedural gaze, blinks and turns on top. He waves hello, follows your pointer with his eyes,
+snaps the claw you click, dances on a double-click, paddles his legs when you pick him up, scuttles
+sideways along his patch of desk and falls asleep when left alone.
+
+![Ferris: waving, dancing and asleep](docs/ferris.jpg)
 
 ### Screensaver
 
@@ -172,7 +181,8 @@ The page is an ordinary three.js app with a small contract:
   `__desktop_input(kind, a, b, c, text)` (`move`, `near`, `down`, `up`, `wheel`, `key`, `leave`,
   `pinch`, `smartzoom`, `focus`, `visibility`, …) and optionally `__desktop_quit()`;
 * use `__native.desktop` for the rest: `info`, `readConfig`/`writeConfig`, `readBinary` (files
-  shipped in the app's resources), `setHitTest`, `dragWindow`, `setFps`, `setCursor`, `quit`.
+  shipped in the app's resources), `setHitTest`, `dragWindow` (and `mouseButtons`, to see the
+  drop: the drag swallows the button-up), `setFps`, `setCursor`, `quit`.
 
 [`apps/helmet-three/app/main.ts`](apps/helmet-three/app/main.ts) is a complete one on three.js,
 [`apps/helmet/app/main.ts`](apps/helmet/app/main.ts) the same on lite.
@@ -187,3 +197,5 @@ generated with Meshy for this project (`apps/hotline/tools/`). Icon Remix bundle
 it reads them from the Mac it runs on, and the app icons in its screenshots belong to their owners.
 Pocketling is a port of [Pocketling](https://github.com/kevintngo/pocketling) by Kevin Ngo
 ([@kevin_t_ngo](https://x.com/kevin_t_ngo)), MIT ([its licence](apps/pocketling/LICENSE)), model included.
+Ferris the Rustacean is by Karen Rustad Tölva, who waived all rights to it
+([CC0 1.0](https://rustacean.net)); his 3D model is built by `apps/ferris/tools/make-ferris.py`.

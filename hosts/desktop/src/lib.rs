@@ -335,11 +335,24 @@ fn buttons_held(counted: u32) -> bool {
     #[cfg(target_os = "macos")]
     {
         let _ = counted;
-        unsafe { objc2_app_kit::NSEvent::pressedMouseButtons() != 0 }
+        mouse_buttons() != 0
     }
     #[cfg(not(target_os = "macos"))]
     {
         counted > 0
+    }
+}
+
+/// The mouse buttons physically down now (bit 0 = left; 0 where the platform can't say). A page
+/// that started `dragWindow()` polls it to see the drop, since the drag swallows the mouse-up.
+pub fn mouse_buttons() -> u32 {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe { objc2_app_kit::NSEvent::pressedMouseButtons() as u32 }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        0
     }
 }
 

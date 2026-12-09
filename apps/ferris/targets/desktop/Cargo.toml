@@ -1,0 +1,9 @@
+[package]
+name = "ferris"
+description = "ThreeRT Ferris: Ferris the crab as a desk pet, a skinned glTF with 11 clips rendered by three.js's WebGPURenderer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+threert-desktop = { workspace = true }
