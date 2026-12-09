@@ -56,8 +56,9 @@ export interface Assets {
 
 const MAX_APPS = 320;
 
-/** `screenStill`: the screen captured before the app drew anything (null without permission) */
-export async function loadAssets(screenStill: ImageBitmap | null): Promise<Assets> {
+/** `screenStill`: the screen captured before the app drew anything (null without permission);
+ *  `captureWindows`: stills of the open windows for Hop's ledges may be taken (not with --no-capture) */
+export async function loadAssets(screenStill: ImageBitmap | null, captureWindows = true): Promise<Assets> {
   const timings: Record<string, number> = {};
   const t = () => performance.now();
   // the desktop picture and the screen still load while the apps are scanned and drawn
@@ -123,7 +124,7 @@ export async function loadAssets(screenStill: ImageBitmap | null): Promise<Asset
   }
   const windows = os.windows();
   const windowShots = new Map<number, { tex: THREE.Texture; aspect: number }>();
-  if (desktop) {
+  if (desktop && captureWindows) {
     // only Hop needs these, later: they arrive in the background instead of holding up the start
     for (const w of windows.filter((w) => w.layer === 0 && w.width > 160 && w.height > 100).slice(0, 12)) {
       os.capture(w, { maxSize: 900 }).then((img) => {

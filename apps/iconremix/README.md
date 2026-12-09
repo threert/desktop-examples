@@ -79,6 +79,10 @@ out/IconRemix.app/Contents/MacOS/iconremix --mode blast --seed 7  # the heap and
 out/IconRemix.app/Contents/MacOS/iconremix --idle 300             # wait hidden, start after 5 idle minutes
 ```
 
+For recordings, a `desktop-still.png` next to the app's resources (`--resources <dir>`) is the
+opening's "screen as it was" instead of a capture, and `--no-capture` keeps the app from looking
+at the screen at all (no screen or window stills).
+
 `--idle` makes it a real screensaver you can play with instead of dismiss. It waits without a
 window and polls the idle time every 2 s. After the given number of seconds without input it covers
 the screen; **esc** hides it again until the next idle stretch. The window sits at the
