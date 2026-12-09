@@ -1,9 +1,9 @@
 // Ported from Pocketling by Kevin Ngo (https://x.com/kevin_t_ngo), https://github.com/kevintngo/pocketling, MIT.
 //
-// Take P1 (launch MV v2), Pocketling's part: small in the bottom-right corner beside Ferris (whose
+// Take P1 (launch MV v2), Pocketling's part: small in the bottom-right corner, left of Ferris (whose
 // part takes turns with this one on the take's shared clock), ~25 s: feed, ball, rub (a heart).
 (async () => {
-  const p = cornerOf(globalThis.__take_right ?? 300, globalThis.__take_bottom ?? -6);
+  const p = cornerOf(globalThis.__take_right ?? 205, globalThis.__take_bottom ?? -6);
   placeWindow(p.x, p.y);
   await globalThis.__pocketling_boot;
   const P = globalThis.__pocketling, Dev = P.device;

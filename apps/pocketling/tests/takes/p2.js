@@ -3,7 +3,7 @@
 // Take P2 (launch MV v2), Pocketling's part: small in the bottom-right corner beside Ferris, left
 // alone for ~10 s (the proof b-roll).
 (async () => {
-  const p = cornerOf(globalThis.__take_right ?? 300, globalThis.__take_bottom ?? -6);
+  const p = cornerOf(globalThis.__take_right ?? 205, globalThis.__take_bottom ?? -6);
   placeWindow(p.x, p.y);
   await globalThis.__pocketling_boot;
   const P = globalThis.__pocketling;

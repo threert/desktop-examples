@@ -59,14 +59,14 @@ const TAKES = {
     seconds: 34, epoch: 9,
     runs: [
       { app: "pocketling", director: "p1", config: hatched, rehearse: "360x372@2" },
-      { app: "ferris", director: "p1", rehearse: "380x360@2" },
+      { app: "ferris", director: "p1", args: ["--size", "240x228"], rehearse: "240x228@2" },
     ],
   },
   "p2-rest": {
     seconds: 20, epoch: 8,
     runs: [
       { app: "pocketling", director: "p2", config: hatched, rehearse: "360x372@2" },
-      { app: "ferris", director: "p2", rehearse: "380x360@2" },
+      { app: "ferris", director: "p2", args: ["--size", "240x228"], rehearse: "240x228@2" },
     ],
   },
   "i1-drift": { seconds: 18, runs: [{ app: "iconremix", director: "i1", args: ["--idle", "1", "--no-capture"], still: true, rehearse: "1512x982@1" }] },

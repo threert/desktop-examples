@@ -4,7 +4,7 @@
 // screen's right edge) and appears in the bottom-right corner on the light ray's second bounce: the
 // runner writes the cue file "take-cue-arrive" into this take's resources when the overlay logs it.
 (async () => {
-  const p = cornerOf(globalThis.__take_right ?? 300, globalThis.__take_bottom ?? -6);
+  const p = cornerOf(globalThis.__take_right ?? 205, globalThis.__take_bottom ?? -6);
   const s = screen().frame;
   placeWindow(s[0] + s[2] + 400, p.y); // out of sight until the cue
   await globalThis.__pocketling_boot;
