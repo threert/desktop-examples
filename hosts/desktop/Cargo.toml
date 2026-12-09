@@ -12,10 +12,15 @@ canvas2d = { package = "threert-canvas2d", path = "../../vendor/ThreeRT/runtime/
 # Web Audio (AudioContext and its nodes, on the default output device), fetch, WebSocket, clipboard
 net = { package = "threert-net", path = "../../vendor/ThreeRT/runtime/crates/net" }
 threert-webgpu = { path = "../../vendor/ThreeRT/webgpu" }
+# ThreeRT.os, the OS's own assets (app icons, wallpaper, accent colour, idle time...): feature "os"
+os = { package = "threert-os", path = "../../vendor/ThreeRT/runtime/crates/os", optional = true }
 wgpu = "25"
 winit = "0.30"
 serde_json = "1"
 libc = "0.2"
+
+[features]
+os = ["dep:os"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.5.2"

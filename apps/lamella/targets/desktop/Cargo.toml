@@ -1,0 +1,10 @@
+[package]
+name = "lamella"
+description = "Lamella: a soap-film screensaver (thin-film interference on a live 2D fluid) on three.js's WebGPURenderer, in the shared desktop host's saver window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# ThreeRT.os: the wallpaper the film reflects, the accent colour, how long the Mac has been idle
+threert-desktop = { workspace = true, features = ["os"] }

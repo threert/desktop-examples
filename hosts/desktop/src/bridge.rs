@@ -3,7 +3,7 @@
 //! Every app gets: `info`, its config and window position in its data directory
 //! (`~/Library/Application Support/<Spec::data_name>`, or `--data-dir`), `readBinary` for files
 //! shipped in its resources, and the window calls (hit test, drag + held buttons, fps, frame, on-top, cursor,
-//! quit).
+//! quit). A saver also has `show`, `setOpaque` and `setCursorVisible`.
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -90,6 +90,10 @@ pub fn install(c: Ctx, native: Value, o: &Opts) {
         "bench": o.bench,
         "scene": o.scene,
         "recording": o.record.is_some(),
+        // where the page draws: "pet", "saver" (covering the main screen), "window" (a saver's
+        // --window) or "headless"
+        "window": if o.headless.is_some() { "headless" } else if crate::spec().window == crate::WindowKind::Pet { "pet" } else if o.window.is_some() { "window" } else { "saver" },
+        "idle": o.idle,
     });
     let info = info.to_string();
     def("info", c.function(move |c, _, _| Ok(c.json(&info))));
@@ -156,6 +160,20 @@ pub fn install(c: Ctx, native: Value, o: &Opts) {
     }));
     def("setCursor", c.function(|c, _, a| {
         request(HostRequest::Cursor(arg_str(c, a, 0)));
+        Ok(c.undefined())
+    }));
+    def("setCursorVisible", c.function(|c, _, a| {
+        request(HostRequest::CursorVisible(a.first().is_none_or(|v| v.to_bool(c))));
+        Ok(c.undefined())
+    }));
+    // a saver: show the window and take the keyboard, or hide and hand it back (--idle)
+    def("show", c.function(|c, _, a| {
+        request(HostRequest::Show(a.first().is_none_or(|v| v.to_bool(c))));
+        Ok(c.undefined())
+    }));
+    // a saver: every pixel is opaque from now on (true), or see-through again (false)
+    def("setOpaque", c.function(|c, _, a| {
+        request(HostRequest::Opaque(a.first().is_none_or(|v| v.to_bool(c))));
         Ok(c.undefined())
     }));
     def("relaunch", c.function(|c, _, _| {

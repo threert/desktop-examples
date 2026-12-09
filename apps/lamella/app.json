@@ -1,0 +1,18 @@
+{
+  "id": "lamella",
+  "name": "Lamella",
+  "title": "Lamella",
+  "kind": "screensaver",
+  "renderer": "webgpu",
+  "engine": "three",
+  "summary": "A soap film across your screen: thin-film interference on a live fluid, stirred by the pointer, burst by a click.",
+  "targets": {
+    "desktop": {
+      "platforms": ["macos"],
+      "window": "saver",
+      "bundleId": "dev.threert.lamella",
+      "icon": "Lamella.icns"
+    }
+  },
+  "formFactors": ["desktop"]
+}

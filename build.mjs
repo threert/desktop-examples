@@ -98,6 +98,12 @@ for (const id of ids) {
   mkdirSync(res, { recursive: true });
   copyFileSync(bin, join(bundle, "Contents", "MacOS", id));
   for (const f of readdirSync(out)) cpSync(join(out, f), join(res, f), { recursive: true });
+  // the app icon: an .icns in the target folder (apps/<id>/targets/desktop/<icon>)
+  let icon = "";
+  if (t.icon) {
+    copyFileSync(join(tdir, t.icon), join(res, t.icon));
+    icon = `\n  <key>CFBundleIconFile</key><string>${esc(t.icon)}</string>`;
+  }
   const plist = Object.entries(t.plist ?? {}).map(([k, v]) => `\n  <key>${esc(k)}</key><string>${esc(v)}</string>`).join("");
   writeFileSync(join(bundle, "Contents", "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -112,7 +118,7 @@ for (const id of ids) {
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
-  <key>LSEnvironment</key><dict><key>MallocLargeCache</key><string>0</string></dict>${plist}
+  <key>LSEnvironment</key><dict><key>MallocLargeCache</key><string>0</string></dict>${icon}${plist}
 </dict></plist>
 `);
   // ad-hoc signature: allow-jit (hosts/desktop/App.entitlements) is what lets JavaScriptCore JIT;
