@@ -40,8 +40,10 @@ after the Mac has been idle (`--idle <s>`), transparent so it can grow out of th
 
 [**Icon Remix**](apps/iconremix/README.md): an interactive screensaver made of the apps on
 your Mac. Every app's icon rises out of your desktop and drifts in zero gravity. Moving the mouse
-parts the icons instead of ending it. **K** stacks your Dock as a fairground can stack to knock
-down with chrome balls. **H** starts a platformer whose ground is your apps, a stretch per App
+parts the icons instead of ending it. **B** pours every icon into one heap at the bottom of the
+screen and blows it up: they fly, bounce off the screen's edges and rain down, all under Rapier
+physics at 120 Hz; click anywhere to set off another blast there. **K** stacks your Dock as a
+fairground can stack to knock down with chrome balls. **H** starts a platformer whose ground is your apps, a stretch per App
 Store category, where you play the macOS pointer and finish by jumping into the Trash. It is built
 on [`ThreeRT.os`](https://github.com/meshy-dev/ThreeRT/blob/main/docs/OS-ASSETS.md), the runtime's
 API for the host OS's own assets: the app list and icons, the Dock, the desktop picture, the

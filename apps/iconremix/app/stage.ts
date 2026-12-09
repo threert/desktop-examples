@@ -10,7 +10,7 @@ import { iconGeometry, iconMaterial, makeShape, type TileShape } from "./tiles.t
 import type { OSApp } from "../../../vendor/ThreeRT/runtime/js/os.ts";
 import type { Input } from "./host.ts";
 
-export type ModeName = "drift" | "knock" | "hop";
+export type ModeName = "drift" | "knock" | "hop" | "blast";
 
 export interface Pose { pos: THREE.Vector3; quat: THREE.Quaternion }
 
@@ -36,6 +36,7 @@ const ZH: Record<string, string> = {
   "Best": "最佳", "Get ready": "准备", "Stars": "星星", "Time": "用时",
   "You emptied the Trash!": "倒进废纸篓啦！", "Next level": "下一关", "apps": "个应用",
   "Your Mac, remixed": "你的 Mac，重新混音", "Press any arrow key to hop": "按方向键开始跳跃",
+  "Blast": "引爆", "click or space to blast · poke the heap": "点击或空格引爆 · 戳一戳这堆图标",
 };
 
 export class Stage {
