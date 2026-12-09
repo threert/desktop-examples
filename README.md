@@ -13,6 +13,7 @@ consoles and handhelds, and for both of its kinds of rendering: raster on WebGPU
 | [Helmet](apps/helmet/README.md) | desk pet | webgpu · lite | desktop (macOS) · Electron baseline | the DamagedHelmet as a PBR desk toy |
 | [Helmet (three.js)](apps/helmet-three/README.md) | desk pet | webgpu · three.js | desktop (macOS) · Electron baseline | the same pet on three.js: lite's pixel reference |
 | [Icon Remix](apps/iconremix/README.md) | screensaver | webgpu · three.js | desktop (macOS) | an interactive screensaver made of the apps on your Mac |
+| [Pocketling](apps/pocketling/README.md) | desk pet | webgpu · three.js | desktop (macOS) | Kevin Ngo's keychain toy with a little monster on its screen ([upstream](https://github.com/kevintngo/pocketling), MIT) |
 
 ### Desk pets
 
@@ -183,4 +184,5 @@ Code: MIT ([LICENSE](LICENSE)). Assets keep their own terms: the DamagedHelmet m
 [its note](apps/helmet/assets/DamagedHelmet.LICENSE.md). The payphone mesh and texture were
 generated with Meshy for this project (`apps/hotline/tools/`). Icon Remix bundles
 [Rapier](https://rapier.rs) (Apache-2.0) for its physics; it ships no icons or sounds of its own:
-it reads them from the Mac it runs on, and the app icons in its screenshots belong to their owners.
+it reads them from the Mac it runs on, and the app icons in its screenshots belong to their owners. Pocketling is a port of [Pocketling](https://github.com/kevintngo/pocketling) by Kevin Ngo
+([@kevin_t_ngo](https://x.com/kevin_t_ngo)), MIT ([its licence](apps/pocketling/LICENSE)), model included.

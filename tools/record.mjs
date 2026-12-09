@@ -3,7 +3,7 @@
 // frame piped to ffmpeg, so a clip is smooth whatever a frame costs and nothing shows on the screen.
 // The sounds the page asks for are logged with their times instead of played, then mixed back in
 // from the system's own sound files. --no-capture keeps the user's screen out of the video.
-//   node tools/record.mjs <app> [clip ...] [--size 1280x800@1.5] [--scene demo] [--out out/recordings/<example>]
+//   node tools/record.mjs <app> [clip ...] [--size 1280x800@1.5] [--scene demo] [--resources dir] [--out out/recordings/<example>]
 // Needs `node build.mjs <example> --app --release` first, and ffmpeg. Hosts with --record: iconremix and
 // every app on hosts/desktop (`run_app` / `run`). `--scene` is passed to the app (the photo apps' `demo`
 // is their synthetic library: nobody's photos in a video). `--bundle` runs out/<Name>.app through
@@ -26,6 +26,8 @@ const picked = clips.length ? clips : JSON.parse(readFileSync(join(rec, "clips.j
 const size = opt("--size", "1280x800@1.5");
 const scene = opt("--scene");
 const viaBundle = args.includes("--bundle");
+// --resources: the app's resources plus what only a recording needs (Pocketling's desk wallpaper)
+const resources = resolve(root, opt("--resources", join("out", id)));
 const manifest = JSON.parse(readFileSync(join(here, "app.json"), "utf8"));
 const out = resolve(root, opt("--out", join("out", "recordings", id)));
 const bin = join(root, "target", "release", id);
@@ -86,7 +88,7 @@ for (const clip of picked) {
     // open -W does not pass the app's exit code on: judge by the recorder's own report
     if (r.status === 0 && !/recorded \d+ frames .*\(ok\)/.test(log)) r = { status: 1 };
   } else {
-    r = spawnSync(bin, [...hostArgs, "--resources", join(root, "out", id), "--data-dir", data], { encoding: "utf8", maxBuffer: 64 << 20 });
+    r = spawnSync(bin, [...hostArgs, "--resources", resources, "--data-dir", data], { encoding: "utf8", maxBuffer: 64 << 20 });
     log = `${r.stdout}${r.stderr}`;
   }
   for (const l of log.split("\n")) if (/\[rec\]|recorded|error|FAIL/i.test(l) && !/\[sfx\]/.test(l)) console.log(`  ${clip}: ${l.trim()}`);

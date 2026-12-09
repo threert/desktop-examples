@@ -1,5 +1,6 @@
-// Pocketling on ThreeRT: the desktop host's bridge (`__native.desktop`, hosts/desktop/src/bridge.rs).
-// Port of Pocketling by Kevin Ngo (https://x.com/kevin_t_ngo), https://github.com/kevintngo/pocketling, MIT.
+// Ported from Pocketling by Kevin Ngo (https://x.com/kevin_t_ngo), https://github.com/kevintngo/pocketling, MIT.
+//
+// The desktop host's bridge (`__native.desktop`, hosts/desktop/src/bridge.rs) and the app's config file.
 
 export interface Info {
   app: string; version: string; home: string; dataDir: string; resources: string; locale: string;

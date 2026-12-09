@@ -1,5 +1,6 @@
-// Pocketling (port of Kevin Ngo's Pocketling, https://github.com/kevintngo/pocketling, MIT): headless
-// check. Hatches the egg by knocking on the screen, feeds, throws the ball, turns the light off and on,
+// Ported from Pocketling by Kevin Ngo (https://x.com/kevin_t_ngo), https://github.com/kevintngo/pocketling, MIT.
+//
+// Headless check. Hatches the egg by knocking on the screen, feeds, throws the ball, turns the light off and on,
 // rubs the screen, turns the toy round, and checks the click-through map. Shots in $OUT or
 // /tmp/pocketling-shots/.
 //   target/release/pocketling --headless 360x372@2 --resources out/pocketling --data-dir /tmp/pk-data --test apps/pocketling/tests/shots.js
@@ -30,9 +31,6 @@
   check("shell picks the body", D.pick(body.x, body.y) === "body");
   check("top-left corner clicks through", D.pick(4, 4) === null);
   check("bottom-right corner (the shadow) clicks through", D.pick(D.W - 6, D.H - 6) === null);
-  const o = D.chain.o, ci = 3 * 10;
-  const cp = (() => { const v = new (D.camera.position.constructor)(o[ci] - 0, o[ci + 1], o[ci + 2]); return v; })();
-  void cp;
 
   // knock three times: it hatches
   for (let i = 0; i < 3; i++) { await click(screen(0.5, 0.45)); await wait(700); }

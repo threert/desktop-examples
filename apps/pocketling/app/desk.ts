@@ -1,6 +1,6 @@
-// Pocketling on ThreeRT: a desk for recordings. Port of Pocketling by Kevin Ngo
-// (https://x.com/kevin_t_ngo), https://github.com/kevintngo/pocketling, MIT.
+// Ported from Pocketling by Kevin Ngo (https://x.com/kevin_t_ngo), https://github.com/kevintngo/pocketling, MIT.
 //
+// A desk for recordings.
 // Videos are rendered headless on the host's virtual clock (--record), so there is no real desktop
 // to film, and filming anyone's screen is out of the question. `--scene desk` puts the pet on a
 // simulated one instead: a stock wallpaper (a file the recording tool puts next to the resources),
@@ -9,28 +9,30 @@
 // as the host would (moves over transparent pixels as "near", the mouse held by a press), and plays
 // the window server for the pet's own window drags (`Port`).
 import { NodeMaterial, QuadMesh, RenderTarget, Texture, Vector4, type WebGPURenderer } from 'three/webgpu';
-import { screenCoordinate, screenUV, texture, uniform } from 'three/tsl';
+import { screenCoordinate, texture, uniform, vec2, vec4 } from 'three/tsl';
 import { wgsl } from './device/tsl';
 import type { Device, Port } from './device/device';
 
 const deskFn = wgsl(/* wgsl */ `
-fn pkf_desk(frag: vec2f, wall: vec3f, pet: vec4f, win: vec4f, ptr: vec4f) -> vec4f {
+fn pkf_desk(frag: vec2f, wall: vec3f, pet: vec4f, win: vec4f, cur0: vec4f, zoom: f32) -> vec4f {
+  var cur = cur0;
+  cur.z = cur0.z * zoom;
   // the pet's window over the wallpaper (premultiplied, in display values, as the compositor does)
   let inWin = all(frag >= win.xy) && all(frag < win.xy + win.zw);
   var c = wall;
   if (inWin) { c = pet.rgb + wall * (1.0 - pet.a); }
-  // the pointer: an arrow, white with a dark rim (ptr.w > 0.5: pressed, a soft ring under it)
-  let s = ptr.z;
-  let p = (frag - ptr.xy) / s;
-  if (ptr.w > 0.5) {
-    let r = length(frag - ptr.xy);
+  // the pointer: an arrow, white with a dark rim (cur.w > 0.5: pressed, a soft ring under it)
+  let s = cur.z;
+  let p = (frag - cur.xy) / s;
+  if (cur.w > 0.5) {
+    let r = length(frag - cur.xy);
     let ring = smoothstep(16.0 * s, 13.0 * s, r) * 0.28;
     c = mix(c, vec3f(1.0), ring);
   }
   let d = pk_arrow(p) * s;
   let rim = smoothstep(1.2, 0.2, d + 1.4 * s);
   let body = smoothstep(0.6, -0.4, d + 0.2);
-  let shadow = smoothstep(4.0 * s, 0.0, pk_arrow((frag - ptr.xy - vec2f(1.0, 2.5) * s) / s) * s) * 0.22;
+  let shadow = smoothstep(4.0 * s, 0.0, pk_arrow((frag - cur.xy - vec2f(1.0, 2.5) * s) / s) * s) * 0.22;
   c = c * (1.0 - shadow);
   c = mix(c, vec3f(0.05), rim);
   c = mix(c, vec3f(0.98), body * (1.0 - rim) );
@@ -57,6 +59,8 @@ fn pk_arrow(p: vec2f) -> f32 {
 export class Desk implements Port {
   readonly win = new Vector4();
   readonly ptr = new Vector4(-100, -100, 1, 0);
+  /** the virtual camera: x, y = the desk point in the middle of the picture, z = zoom */
+  readonly view = new Vector4();
   private held = 0;
   private overWindow = false;
   readonly target: RenderTarget;
@@ -65,16 +69,21 @@ export class Desk implements Port {
   focused = false;
   cursorName = 'default';
 
-  constructor(readonly W: number, readonly H: number, petW: number, petH: number, dpr: number, wallpaper: Texture, x: number, y: number) {
+  constructor(readonly W: number, readonly H: number, petW: number, petH: number, dpr: number, petDpr: number, wallpaper: Texture, x: number, y: number) {
     this.win.set(x, y, petW, petH);
-    this.target = new RenderTarget(Math.round(petW * dpr), Math.round(petH * dpr), { depthBuffer: false });
-    const winU = uniform(this.win), ptrU = uniform(this.ptr);
-    const frag = screenCoordinate.div(dpr);
-    const petUV = frag.sub(winU.xy).div(winU.zw);
+    this.view.set(W / 2, H / 2, 1, 0);
+    this.target = new RenderTarget(Math.round(petW * petDpr), Math.round(petH * petDpr), { depthBuffer: false });
+    const winU = uniform(this.win), ptrU = uniform(this.ptr), viewU = uniform(this.view);
+    // the virtual camera: the desk point at the middle of the picture, and the zoom
+    const deskPt = screenCoordinate.div(dpr).sub(vec2(W / 2, H / 2)).div(viewU.z).add(viewU.xy);
+    const petUV = deskPt.sub(winU.xy).div(winU.zw);
+    // the pointer is drawn in picture space (scaled by the zoom), the rest in desk space
+    const curScreen = vec4(ptrU.xy.sub(viewU.xy).mul(viewU.z).add(vec2(W / 2, H / 2)), ptrU.z, ptrU.w);
+    const winScreen = vec4(winU.xy.sub(viewU.xy).mul(viewU.z).add(vec2(W / 2, H / 2)), winU.zw.mul(viewU.z));
     const m = new NodeMaterial();
     m.fragmentNode = deskFn({
-      frag, wall: texture(wallpaper, screenUV).rgb,
-      pet: texture(this.target.texture, petUV.clamp(0, 1)), win: winU, ptr: ptrU,
+      frag: screenCoordinate.div(dpr), wall: texture(wallpaper, deskPt.div(vec2(W, H))).rgb,
+      pet: texture(this.target.texture, petUV.clamp(0, 1)), win: winScreen, cur0: curScreen, zoom: viewU.z,
     });
     m.depthTest = m.depthWrite = false;
     this.quad = new QuadMesh(m);
@@ -91,6 +100,13 @@ export class Desk implements Port {
   move(x: number, y: number) { this.win.x = x; this.win.y = y; }
   focus() { this.focused = true; }
   setCursor(name: string) { this.cursorName = name; }
+
+  /** the director's camera */
+  setView(x: number, y: number, zoom: number) {
+    this.view.set(x, y, zoom, 0);
+    this.device.deskDirty = true;
+    this.device.wake();
+  }
 
   // ---- the director's hand
   /** kind: move | down | up | wheel; x, y in desk points */

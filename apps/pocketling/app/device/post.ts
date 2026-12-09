@@ -86,6 +86,7 @@ export class Post {
   private readonly tScene: any;
   private readonly tBloom: any;
   bloom = true;
+  private bloomReady = false;
   bloomStrength = 0.09;
   grain = 0.022;
   vignette = 0.22;
@@ -135,14 +136,19 @@ export class Post {
     this.u.aspect.value = w / h;
   }
 
-  render(scene: Scene, camera: Camera, seed: number, out: RenderTarget | null = null) {
+  /** `freshBloom` false: the toy has not moved since the last frame (only the creature's picture
+   *  changed, which never reaches the bloom threshold), so the last bloom is reused */
+  render(scene: Scene, camera: Camera, seed: number, out: RenderTarget | null = null, freshBloom = true) {
     const r = this.renderer;
     r.setRenderTarget(this.scene);
     r.setClearColor(0x000000, 0);
     r.clear();
     r.render(scene, camera);
     const ac = r.autoClear;
-    if (this.bloom) {
+    if (this.bloom && !freshBloom && this.bloomReady) {
+      this.u.bloomStrength.value = this.bloomStrength;
+    } else if (this.bloom) {
+      this.bloomReady = true;
       const src = this.scene;
       this.tMap.value = src.texture;
       this.texel.value.set(1 / src.width, 1 / src.height);

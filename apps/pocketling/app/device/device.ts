@@ -170,7 +170,7 @@ export class Device {
     this.applyPose();
     this.readWindow();
     this.chain.reset(this.deviceMatrix(), 3);
-    this.chain.sync();
+    this.syncChain();
     this.dirty = true;
   }
 
@@ -263,11 +263,12 @@ export class Device {
     if (this.dirty) {
       this.dirty = false;
       const r0 = now();
+      const moved = this.shadowDirty;
       if (this.shadowDirty) {
         this.shadow.update(this.renderer, this.scene);
         this.shadowDirty = false;
       }
-      this.post.render(this.scene, this.camera, this.drawn, this.output);
+      this.post.render(this.scene, this.camera, this.drawn, this.output, moved);
       this.afterRender?.();
       // three's render() restarts its own rAF loop: a resting pet must not wake every vsync
       (this.renderer as unknown as { _animation?: { stop(): void } })._animation?.stop();

@@ -11,10 +11,17 @@
   "license": "MIT (apps/pocketling/LICENSE, (c) 2026 Kevin Ngo)",
   "targets": {
     "desktop": {
-      "platforms": ["macos"],
+      "platforms": [
+        "macos"
+      ],
       "window": "pet",
-      "bundleId": "dev.threert.pocketling"
+      "bundleId": "dev.threert.pocketling",
+      "plist": {
+        "NSHumanReadableCopyright": "Pocketling (c) 2026 Kevin Ngo, MIT (https://github.com/kevintngo/pocketling). Ported to ThreeRT."
+      }
     }
   },
-  "formFactors": ["desktop"]
+  "formFactors": [
+    "desktop"
+  ]
 }

@@ -503,6 +503,9 @@ fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
                     if let Some(p) = SHOT.with(|s| s.borrow_mut().take()) {
                         write_shot(off.texture(), &p, fr.opaque);
                     }
+                } else if let Some(enc) = encoder.as_mut().filter(|_| RECORDING.with(|r| r.get()) && frames > 0) {
+                    // a frame callback that drew nothing: the picture stays, and so does its time
+                    enc.frame(off.texture());
                 }
                 VCLOCK.with(|v| v.set(Some(now + step)));
                 continue;

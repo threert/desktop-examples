@@ -1,6 +1,6 @@
-// Pocketling, a desktop pet on ThreeRT. Ported from Pocketling by Kevin Ngo
-// (https://x.com/kevin_t_ngo), https://github.com/kevintngo/pocketling, MIT.
+// Ported from Pocketling by Kevin Ngo (https://x.com/kevin_t_ngo), https://github.com/kevintngo/pocketling, MIT.
 //
+// Pocketling, a desktop pet on ThreeRT.
 // A glossy keychain toy lives on the desktop with a little monster on its screen, a Tumblenub, to
 // feed, play with and put to bed. Boot: the renderer, the toy's model from the app's resources,
 // the creature's screen, then the host's hooks (__desktop_hit / __desktop_input / __desktop_quit).
@@ -35,7 +35,7 @@ async function main() {
     wall.flipY = false;
     wall.colorSpace = NoColorSpace;
     wall.needsUpdate = true;
-    desk = new Desk(W, H, PET.w, PET.h, dpr, wall, Math.round(W * 0.56), Math.round(H * 0.3));
+    desk = new Desk(W, H, PET.w, PET.h, dpr, dpr * 2, wall, Math.round(W * 0.56), Math.round(H * 0.3));
     port = desk;
     W = PET.w; H = PET.h;
   } else {
@@ -47,11 +47,13 @@ async function main() {
       setCursor: (n) => desktop.setCursor?.(n),
     };
   }
-  const device = new Device(canvas, port, W, H, dpr);
+  // on the desk the pet is drawn at 2x the desk's scale, for the recording's close-ups
+  const device = new Device(canvas, port, W, H, desk ? dpr * 2 : dpr);
   const buf = desktop.readBinary('pocketling.glb');
   if (!buf) throw new Error('pocketling.glb is not in the resources');
   const { model, mats } = await device.load(buf);
   if (desk) {
+    device.renderer.setPixelRatio(dpr);
     device.renderer.setSize(desk.W, desk.H, false);
     device.output = desk.target;
     desk.device = device;
