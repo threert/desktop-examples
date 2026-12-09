@@ -15,6 +15,8 @@
 //!   With `--idle <s>` it starts hidden and the page shows itself (`desktop.show`) once the Mac has
 //!   been left alone that long; it takes the mouse and the keyboard while it shows. `--window`
 //!   runs it in an ordinary window instead (development).
+//! - an **overlay**: the saver's window, but it never takes the mouse or the keyboard and never
+//!   activates the app: light drawn over a desktop that stays in use underneath.
 //!
 //! The frame governor is demand-driven: the page asks for frames (`requestAnimationFrame`) only
 //! while something moves, and the loop sleeps in `WaitUntil` otherwise — an idle pet costs no
@@ -51,6 +53,10 @@ pub enum WindowKind {
     Pet,
     /// a screensaver: the whole main screen, at the screen-saver level, shown and hidden by the page
     Saver,
+    /// an overlay: the saver's window (the whole main screen, above the menu bar and the Dock,
+    /// transparent) that never takes the mouse or the keyboard: light over a desktop that stays
+    /// in use underneath
+    Overlay,
 }
 
 /// What an example binary tells the host about itself.
@@ -69,8 +75,13 @@ pub struct Spec {
     pub window: WindowKind,
 }
 
+/** a saver or an overlay: both cover the main screen */
 fn saver() -> bool {
-    spec().window == WindowKind::Saver
+    matches!(spec().window, WindowKind::Saver | WindowKind::Overlay)
+}
+
+fn overlay() -> bool {
+    spec().window == WindowKind::Overlay
 }
 
 static SPEC: std::sync::OnceLock<Spec> = std::sync::OnceLock::new();
@@ -917,6 +928,12 @@ impl App {
         if cover {
             mac::cover_screen(&window);
         }
+        if overlay() {
+            // every click goes to whatever is below; and the window never activates the app
+            let _ = window.set_cursor_hittest(false);
+            #[cfg(target_os = "macos")]
+            mac::stay_in_background(&window);
+        }
         let scale = window.scale_factor();
         let size = window.inner_size();
         let surface = webgpu::instance().create_surface(window.clone()).map_err(|e| format!("surface: {e}"))?;
@@ -969,16 +986,22 @@ impl App {
             #[cfg(target_os = "macos")]
             if w.cover {
                 mac::cover_screen(&w.window);
-                mac::activate();
             }
-            w.window.focus_window();
+            // a saver takes the keyboard; an overlay leaves it where it is
+            if !overlay() {
+                #[cfg(target_os = "macos")]
+                if w.cover {
+                    mac::activate();
+                }
+                w.window.focus_window();
+            }
             WANT_FRAME.with(|f| f.set(true));
         } else {
             w.window.set_cursor_visible(true);
             w.window.set_visible(false);
             // hiding the app hands the keyboard back to the app that was active before
             #[cfg(target_os = "macos")]
-            if w.cover {
+            if w.cover && !overlay() {
                 mac::hide_app();
             }
         }

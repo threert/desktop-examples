@@ -1,0 +1,17 @@
+{
+  "id": "arrive",
+  "name": "Arrive",
+  "title": "Arrive",
+  "kind": "overlay",
+  "renderer": "webgpu",
+  "engine": "three",
+  "summary": "ThreeRT arriving on your desktop: a ray of light bounces off the screen's edges three times, the way the logo's light path does, and settles into the mark.",
+  "targets": {
+    "desktop": {
+      "platforms": ["macos"],
+      "window": "overlay",
+      "bundleId": "dev.threert.arrive"
+    }
+  },
+  "formFactors": ["desktop"]
+}
