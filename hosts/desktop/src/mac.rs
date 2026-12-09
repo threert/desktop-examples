@@ -79,3 +79,14 @@ pub fn stay_in_background(window: &Window) {
         let _: () = unsafe { msg_send![&w, _setPreventsActivation: Bool::YES] };
     }
 }
+
+/// The pointer on screen in logical points, top-left origin on the main display (winit's window
+/// positions): AppKit's `mouseLocation` flipped by the main display's height.
+pub fn cursor_position() -> Option<(f64, f64)> {
+    let mtm = objc2_foundation::MainThreadMarker::new()?;
+    let screens = objc2_app_kit::NSScreen::screens(mtm);
+    let main = unsafe { screens.firstObject() }?;
+    let h = main.frame().size.height;
+    let p = unsafe { objc2_app_kit::NSEvent::mouseLocation() };
+    Some((p.x, h - p.y))
+}

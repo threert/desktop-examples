@@ -1,0 +1,9 @@
+[package]
+name = "pocketling"
+description = "Pocketling: Kevin Ngo's keychain virtual pet (https://github.com/kevintngo/pocketling, MIT) as a ThreeRT desktop pet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+threert-desktop = { workspace = true }

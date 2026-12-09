@@ -1,0 +1,282 @@
+// Ported from Pocketling by Kevin Ngo (https://x.com/kevin_t_ngo), https://github.com/kevintngo/pocketling, MIT.
+//
+// The creature's picture: the ray-march pass writes colour and an aux buffer (ids, distances to the
+// figures) into a two-target G-buffer, the composite inks it into the LCD's picture. Upstream renders
+// two ShaderMaterials on a full-screen triangle with WebGLRenderer; here they are NodeMaterials whose
+// fragment nodes call the WGSL in shaders.ts, drawn with three's QuadMesh. The picture target keeps
+// mip levels (the LCD samples it with explicit gradients, as upstream's copy pass gave it).
+import {
+  ClampToEdgeWrapping, Color, LinearFilter, LinearMipmapLinearFilter, Matrix3, Matrix4, NearestFilter, NodeMaterial,
+  QuadMesh, RenderTarget, RGBAFormat, SRGBColorSpace, UnsignedByteType, Vector3, Vector4, type WebGPURenderer,
+} from 'three/webgpu';
+import { outputStruct, screenCoordinate, texture, uniform, vec4 } from 'three/tsl';
+import { wgsl, code } from '../device/tsl';
+import { AUX_ENTRY, COMPOSITE, MARCH, MARCH_ENTRY } from './shaders';
+import { CAM, groundY, PALETTE, PEBBLE_C, project, RES, srgbToLinear } from './world';
+import { neutralPose, neutralProps } from './pose';
+import type { Pose, Props, ShellPiece } from './pose';
+
+export function allFinite(o: unknown): boolean {
+  if (typeof o === 'number') return Number.isFinite(o);
+  if (Array.isArray(o)) return o.every(allFinite);
+  if (o && typeof o === 'object') return Object.values(o).every(allFinite);
+  return true;
+}
+
+type U = { value: any };
+
+export class PetView {
+  readonly target: RenderTarget;
+  private readonly gbuf: RenderTarget;
+  private readonly march: NodeMaterial;
+  private readonly comp: NodeMaterial;
+  private readonly fillMat: NodeMaterial;
+  private readonly q1: QuadMesh;
+  private readonly q2: QuadMesh;
+  private readonly q3: QuadMesh;
+  private readonly u1: Record<string, U>;
+  private readonly u2: Record<string, U>;
+  private readonly fillCol = uniform(new Color());
+  private lastKey = '';
+  drawn = false;
+
+  constructor() {
+    this.target = new RenderTarget(RES, RES, {
+      type: UnsignedByteType, format: RGBAFormat, colorSpace: SRGBColorSpace,
+      minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter, generateMipmaps: true,
+      wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, depthBuffer: false, stencilBuffer: false,
+    });
+    this.target.texture.name = 'pocketling-lcd';
+    this.target.texture.anisotropy = 4;
+    this.gbuf = new RenderTarget(RES, RES, {
+      count: 2, type: UnsignedByteType, format: RGBAFormat,
+      minFilter: NearestFilter, magFilter: NearestFilter, generateMipmaps: false, depthBuffer: false, stencilBuffer: false,
+    });
+
+    const v4 = () => uniform(new Vector4());
+    const v3 = () => uniform(new Vector3());
+    this.u1 = {
+      uNight: uniform(0),
+      uCreInv: uniform(new Matrix4()), uCreBound: v4(), uBody: v4(),
+      uHornL: v3(), uHornR: v3(), uArmL: v3(), uArmR: v3(), uTailDir: v3(),
+      uFootL: v4(), uFootR: v4(), uEye: v4(), uEye2: v4(), uMouth: v4(), uFace: v4(), uEgg: v4(),
+      uShadow: v4(), uBerry: v4(), uBerryB: v4(), uBall: v4(), uBallRot: uniform(new Matrix3()),
+      uNear0: v4(), uNear1: v4(), uNear2: v4(), uNear3: v4(), uNear4: v4(),
+      uCapInv: uniform(new Matrix4()), uCupInv: uniform(new Matrix4()), uShell: v4(), uShellBound: v4(),
+    };
+    this.u2 = {
+      uNight: uniform(0), uHeart0: v4(), uHeart1: v4(), uHeart2: v4(),
+      uBubble: v4(), uDizzy: v4(), uBurst: v4(),
+    };
+    const u = this.u1 as Record<string, any>, w = this.u2 as Record<string, any>;
+
+    const marchLib = code(MARCH);
+    const marchFn = wgsl(MARCH_ENTRY, [marchLib]);
+    const auxFn = wgsl(AUX_ENTRY, [marchLib]);
+    const col = marchFn({
+      pos: screenCoordinate, night: u.uNight, creInv: u.uCreInv, creBound: u.uCreBound, body: u.uBody,
+      hornL: u.uHornL, hornR: u.uHornR, armL: u.uArmL, armR: u.uArmR, tailDir: u.uTailDir, footL: u.uFootL,
+      footR: u.uFootR, eye: u.uEye, eye2: u.uEye2, mouth: u.uMouth, face: u.uFace, egg: u.uEgg, shadow: u.uShadow,
+      berry: u.uBerry, berryB: u.uBerryB, ball: u.uBall, ballRot: u.uBallRot, near0: u.uNear0, near1: u.uNear1,
+      near2: u.uNear2, near3: u.uNear3, near4: u.uNear4, capInv: u.uCapInv, cupInv: u.uCupInv, shell: u.uShell,
+      shellBound: u.uShellBound,
+    }).toVar('pkMarchCol');
+    this.march = new NodeMaterial();
+    this.march.fragmentNode = outputStruct(col, auxFn({ col }));
+
+    const compFn = wgsl(COMPOSITE.replace(/[\s\S]*?(?=fn pk_composite)/, ''), [code(COMPOSITE.slice(0, COMPOSITE.indexOf('fn pk_composite')))]);
+    this.comp = new NodeMaterial();
+    this.comp.fragmentNode = compFn({
+      pos: screenCoordinate, tCol: texture(this.gbuf.textures[0]), tAux: texture(this.gbuf.textures[1]), night: w.uNight,
+      heart0: w.uHeart0, heart1: w.uHeart1, heart2: w.uHeart2, uBubble: w.uBubble, uDizzy: w.uDizzy, uBurst: w.uBurst,
+    });
+    this.fillMat = new NodeMaterial();
+    this.fillMat.fragmentNode = vec4(this.fillCol, 1);
+    for (const m of [this.march, this.comp, this.fillMat]) { m.depthTest = false; m.depthWrite = false; m.toneMapped = false; }
+    this.q1 = new QuadMesh(this.march);
+    this.q2 = new QuadMesh(this.comp);
+    this.q3 = new QuadMesh(this.fillMat);
+  }
+
+  private readonly m4 = new Matrix4();
+  private readonly m4b = new Matrix4();
+  private readonly m4c = new Matrix4();
+  private readonly tmp = new Vector3();
+  private readonly pr = { x: 0, y: 0, depth: 0 };
+
+  invalidate() { this.lastKey = ''; this.drawn = false; }
+
+  setPose(p: Pose, props: Props, night: boolean): boolean {
+    if (!allFinite(p) || !allFinite(props)) return false;
+    if (this.load(p, props, night)) return this.changed();
+    this.load(neutralPose(), neutralProps(), night);
+    return this.changed();
+  }
+
+  private changed(): boolean {
+    const key = this.key();
+    if (key === this.lastKey && this.drawn) return false;
+    this.lastKey = key;
+    return true;
+  }
+
+  private load(p: Pose, props: Props, night: boolean): boolean {
+    const u = this.u1, w = this.u2;
+    const gy = groundY(p.x, p.z);
+    this.m4.makeTranslation(p.x, gy + p.hop, p.z)
+      .multiply(this.m4b.makeRotationY(p.yaw))
+      .multiply(this.m4b.makeRotationX(p.pitch))
+      .multiply(this.m4b.makeRotationZ(-p.roll))
+      .multiply(this.m4b.makeScale(p.scale, p.scale, p.scale));
+    (u.uCreInv.value as Matrix4).copy(this.m4).invert();
+    const c = this.tmp.set(0, 0.36 * p.sq, 0).applyMatrix4(this.m4);
+    (u.uCreBound.value as Vector4).set(c.x, c.y, c.z, 0.53 * Math.max(p.sq, 1 / Math.sqrt(p.sq)) * p.scale);
+    (u.uBody.value as Vector4).set(p.sq, p.scale, 0, 0);
+    const horn = (v: Vector3, a: number) => v.set(Math.sin(a), Math.cos(a), 0.1).normalize();
+    const arm = (v: Vector3, raise: number, swing: number) => v.set(Math.cos(raise - 0.6), Math.sin(raise - 0.6), 0.08 + swing).normalize();
+    horn(u.uHornL.value as Vector3, p.hornL);
+    horn(u.uHornR.value as Vector3, p.hornR);
+    arm(u.uArmL.value as Vector3, p.armL, p.swingL);
+    arm(u.uArmR.value as Vector3, p.armR, p.swingR);
+    (u.uTailDir.value as Vector3).set(Math.sin(p.tail) * 0.9, 0.95 + p.tailLift, -1).normalize();
+    (u.uFootL.value as Vector4).set(p.footL[0], p.footL[1], Math.cos(p.footL[2]), Math.sin(p.footL[2]));
+    (u.uFootR.value as Vector4).set(p.footR[0], p.footR[1], Math.cos(p.footR[2]), Math.sin(p.footR[2]));
+    (u.uEye.value as Vector4).set(p.eyeOpen, p.eyeMode, p.gazeX, p.gazeY);
+    (u.uEye2.value as Vector4).set(p.lid, p.eyeSize, p.spin, 0);
+    (u.uMouth.value as Vector4).set(p.mouthOpen, p.mouthCurve, p.mouthWide, p.tongue);
+    (u.uFace.value as Vector4).set(p.blush, 0, 0, 0);
+    (u.uEgg.value as Vector4).set(props.egg > 0 ? 1 : 0, Math.max(0, props.egg - 1), 0, 0);
+    const shrink = Math.max(0.45, 1 - p.hop * 2.2);
+    const sw = (props.egg > 0 ? 0.72 : 1) / Math.sqrt(p.sq);
+    (u.uShadow.value as Vector4).set(p.x + 0.05, p.z - 0.03, 0.36 * shrink * sw * p.scale, 0.31 * shrink * sw * p.scale);
+
+    const sh = props.shell;
+    (u.uShell.value as Vector4).set(sh.on ? 1 : 0, sh.s, 0, 0);
+    const piece = (pc: ShellPiece, inv: Matrix4, cy: number) => {
+      this.m4c.makeTranslation(pc.x, pc.y, pc.z)
+        .multiply(this.m4b.makeRotationZ(pc.rz))
+        .multiply(this.m4b.makeRotationX(pc.rx))
+        .multiply(this.m4b.makeScale(sh.s, sh.s, sh.s))
+        .multiply(this.m4b.makeTranslation(-pc.px, -pc.py, 0));
+      inv.copy(this.m4c).invert();
+      return new Vector3(0, cy, 0).applyMatrix4(this.m4c);
+    };
+    const ca = piece(sh.cap, u.uCapInv.value as Matrix4, 0.42), cu = piece(sh.cup, u.uCupInv.value as Matrix4, 0.18);
+    const sc = ca.clone().add(cu).multiplyScalar(0.5);
+    (u.uShellBound.value as Vector4).set(sc.x, sc.y, sc.z, sh.on ? ca.distanceTo(cu) * 0.5 + 0.3 * sh.s : 0);
+
+    const b = props.berry;
+    (u.uBerry.value as Vector4).set(b.x, b.y, b.z, b.on ? b.scale : 0);
+    (u.uBerryB.value as Vector4).set(b.bites, b.sq, b.biteYaw, 0);
+    const ba = props.ball;
+    (u.uBall.value as Vector4).set(ba.x, ba.y, ba.z, ba.on ? ba.r : 0);
+    (u.uBallRot.value as Matrix3).fromArray(ba.rot);
+    u.uNight.value = w.uNight.value = night ? 1 : 0;
+
+    const near = [u.uNear0, u.uNear1, u.uNear2, u.uNear3, u.uNear4].map((n) => n.value as Vector4);
+    const circle = (i: number, x: number, y: number, z: number, r: number, on: boolean) => {
+      if (!on) { near[i].set(-1e4, -1e4, 0, 0); return; }
+      project(this.tmp.set(x, y, z), this.pr);
+      near[i].set(this.pr.x, this.pr.y, r / (this.pr.depth * CAM.pix) + 8, 0);
+    };
+    const cb = u.uCreBound.value as Vector4;
+    circle(0, cb.x, cb.y, cb.z, cb.w + 0.04, true);
+    circle(1, b.x, b.y + 0.08 * b.scale, b.z, 0.15 * b.scale, b.on);
+    circle(2, ba.x, ba.y, ba.z, ba.r, ba.on);
+    circle(3, PEBBLE_C.x, PEBBLE_C.y, PEBBLE_C.z, 0.09, true);
+    const shb = u.uShellBound.value as Vector4;
+    circle(4, shb.x, shb.y, shb.z, shb.w, sh.on);
+
+    const pr = this.pr;
+    const hearts = [w.uHeart0, w.uHeart1, w.uHeart2].map((n) => n.value as Vector4);
+    props.hearts.forEach((h, i) => {
+      if (!h.on) { hearts[i].set(0, 0, 0, 0); return; }
+      project(this.tmp.set(h.x, h.y, h.z), pr);
+      hearts[i].set(pr.x, pr.y, h.size / (pr.depth * CAM.pix), 1);
+    });
+    if (props.bubble > 0) {
+      const nose = this.tmp.set(0.03, (0.34 + 0.0) * p.sq + 0.0, 0.31).applyMatrix4(this.m4);
+      project(nose, pr);
+      const rpx = props.bubble / (pr.depth * CAM.pix);
+      (w.uBubble.value as Vector4).set(pr.x + rpx * 0.75, pr.y - rpx * 0.15, rpx, props.bubblePop);
+    } else (w.uBubble.value as Vector4).set(0, 0, 0, 0);
+    if (props.dizzy > 0) {
+      const top = this.tmp.set(0, 0.66 * p.sq, 0).applyMatrix4(this.m4);
+      project(top, pr);
+      (w.uDizzy.value as Vector4).set(pr.x, pr.y, 0.27 / (pr.depth * CAM.pix), props.dizzy);
+    } else (w.uDizzy.value as Vector4).set(0, 0, 0, 0);
+    if (props.burst.age >= 0) {
+      const c = this.tmp.set(props.burst.x, props.burst.y, props.burst.z);
+      project(c, pr);
+      (w.uBurst.value as Vector4).set(pr.x, pr.y, 0.01 / (pr.depth * CAM.pix), props.burst.age);
+    } else (w.uBurst.value as Vector4).set(0, 0, 0, -1);
+
+    return this.uniformsFinite();
+  }
+
+  private values(): unknown[] {
+    const out: unknown[] = [];
+    for (const u of [this.u1, this.u2]) for (const k in u) out.push(u[k].value);
+    return out;
+  }
+
+  private uniformsFinite(): boolean {
+    const ok = (n: number) => Number.isFinite(n);
+    for (const v of this.values() as any[]) {
+      if (typeof v === 'number') { if (!ok(v)) return false; }
+      else if (v && 'elements' in v) { if (!(v.elements as number[]).every(ok)) return false; }
+      else if (v && 'x' in v) { if (![v.x, v.y, v.z, v.w ?? 0].every(ok)) return false; }
+    }
+    return true;
+  }
+
+  private key(): string {
+    let s = '';
+    for (const v of this.values() as any[]) {
+      if (typeof v === 'number') s += v.toFixed(4) + ',';
+      else if (v && 'elements' in v) s += (v.elements as number[]).map((e) => e.toFixed(4)).join(',') + ';';
+      else if (v && 'w' in v) s += `${v.x.toFixed(3)},${v.y.toFixed(3)},${v.z.toFixed(3)},${v.w.toFixed(3)};`;
+      else if (v && 'z' in v) s += `${v.x.toFixed(4)},${v.y.toFixed(4)},${v.z.toFixed(4)};`;
+    }
+    return s;
+  }
+
+  fill(renderer: WebGPURenderer, night: boolean) {
+    const c = PALETTE.paper[night ? 2 : 0];
+    (this.fillCol.value as Color).setRGB(srgbToLinear(c[0]), srgbToLinear(c[1]), srgbToLinear(c[2]));
+    this.pass(renderer, () => {
+      renderer.setRenderTarget(this.target);
+      this.q3.render(renderer);
+    });
+  }
+
+  draw(renderer: WebGPURenderer) {
+    this.pass(renderer, () => {
+      renderer.setRenderTarget(this.gbuf);
+      this.q1.render(renderer);
+      renderer.setRenderTarget(this.target);
+      this.q2.render(renderer);
+    });
+    this.drawn = true;
+  }
+
+  private pass(renderer: WebGPURenderer, body: () => void) {
+    const prevTarget = renderer.getRenderTarget();
+    const prevAuto = renderer.autoClear;
+    renderer.autoClear = false;
+    try {
+      body();
+    } finally {
+      renderer.setRenderTarget(prevTarget);
+      renderer.autoClear = prevAuto;
+    }
+  }
+
+  dispose() {
+    this.target.dispose();
+    this.gbuf.dispose();
+    this.march.dispose();
+    this.comp.dispose();
+    this.fillMat.dispose();
+  }
+}
