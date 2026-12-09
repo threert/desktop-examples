@@ -21,7 +21,7 @@
 //! frames and no wakeups. Occlusion (and a hidden saver) stops rendering entirely.
 //!
 //! Usage (every example binary takes the same flags):
-//!   <app> [--resources <dir>] [--fps 30] [--size 700x500] [--dock] [--reset] [--data-dir <dir>]
+//!   <app> [--resources <dir>] [--fps 30] [--size 700x500] [--at x,y] [--dock] [--reset] [--data-dir <dir>]
 //!         [--scene <name>] [--stats-json <file>]
 //!   <app> --headless 560x520@2 --shot out.png [--test test.js] [--frames 8] [--timeout 120]
 //!   <app> --headless 1280x800@1.5 --test director.js --record out.mp4 [--record-fps 60]
@@ -110,6 +110,19 @@ pub fn window_frame() -> Option<[f64; 4]> {
     WIN_FRAME.with(|f| f.get())
 }
 
+/// The main screen: its frame and the part windows may use (no menu bar, no Dock), logical points,
+/// top-left origin, and its scale (None where the platform can't say).
+pub fn screen_info() -> Option<([f64; 4], [f64; 4], f64)> {
+    #[cfg(target_os = "macos")]
+    {
+        mac::screen_info()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
 /// The pointer on screen, logical points, top-left origin (None where the platform can't say).
 pub fn cursor_position() -> Option<(f64, f64)> {
     #[cfg(target_os = "macos")]
@@ -182,6 +195,8 @@ pub struct Opts {
     pub resources: PathBuf,
     pub fps: f64,
     pub size: (f64, f64),
+    /** --at x,y: where the window goes (logical points, top-left origin), over the saved place */
+    pub at: Option<(f64, f64)>,
     pub dock: bool,
     pub reset: bool,
     pub headless: Option<(u32, u32, f64)>,
@@ -231,6 +246,10 @@ fn parse_opts(spec: &Spec) -> Opts {
         resources,
         fps: get("--fps").and_then(|s| s.parse().ok()).unwrap_or(spec.fps),
         size,
+        at: get("--at").and_then(|s| {
+            let (x, y) = s.split_once(',')?;
+            Some((x.parse().ok()?, y.parse().ok()?))
+        }),
         dock: has("--dock"),
         reset: has("--reset"),
         headless,
@@ -776,7 +795,7 @@ impl App {
         if saver() {
             return self.create_saver(el);
         }
-        let saved = bridge::load_window_pos();
+        let saved = self.o.at.or_else(bridge::load_window_pos);
         let mut attrs = WindowAttributes::default()
             .with_title(spec().name)
             .with_inner_size(LogicalSize::new(self.o.size.0, self.o.size.1))

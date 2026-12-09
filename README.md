@@ -172,6 +172,7 @@ Icon Remix's demo videos offline (needs ffmpeg).
 | `bench/` | the native-vs-Electron harness and its results |
 | `tools/compare-shots.py` | pixel comparison of two sets of shots (lite vs three.js) |
 | `tools/record.mjs` | demo videos from an app's director scripts (`apps/<id>/tests/rec/`), rendered offline with the system's sounds mixed back in |
+| `tools/takes/` | live takes: an app's choreography (`apps/<id>/tests/takes/`) run in its real window on the real desktop for a screen recording, with no synthetic OS input: `hand.js` plays the page through its own input hooks and draws the pointer over its frames; `run.mjs <take> --rehearse` renders a silent headless preview, `--live` runs it (only while you are away) |
 | `baselines/electron/` | Electron 44.10.2, only for the baselines |
 
 ### Writing a desktop pet
@@ -186,7 +187,8 @@ The page is an ordinary three.js app with a small contract:
   `pinch`, `smartzoom`, `focus`, `visibility`, …) and optionally `__desktop_quit()`;
 * use `__native.desktop` for the rest: `info`, `readConfig`/`writeConfig`, `readBinary` (files
   shipped in the app's resources), `setHitTest`, `dragWindow` (and `mouseButtons`, to see the
-  drop: the drag swallows the button-up), `setFps`, `setCursor`, `quit`.
+  drop: the drag swallows the button-up), `windowFrame`, `setFrame`, `cursor`, `screen` (the main
+  screen and the part windows may use), `setFps`, `setCursor`, `quit`.
 
 [`apps/helmet-three/app/main.ts`](apps/helmet-three/app/main.ts) is a complete one on three.js,
 [`apps/helmet/app/main.ts`](apps/helmet/app/main.ts) the same on lite.
