@@ -1,0 +1,28 @@
+{
+  "id": "myriad",
+  "name": "Myriad",
+  "title": "Myriad 万象",
+  "version": "0.1.0",
+  "kind": "app",
+  "renderer": "webgpu",
+  "engine": "three",
+  "summary": "Every photo you have taken, as one living galaxy you fly through.",
+  "icon": "brand/icon-1024.png",
+  "targets": {
+    "desktop": {
+      "platforms": [
+        "macos"
+      ],
+      "window": "app",
+      "bundleId": "dev.threert.myriad",
+      "sign": "development",
+      "plist": {
+        "NSPhotoLibraryUsageDescription": "Myriad shows your photo library. Your photos stay on this Mac.",
+        "LSApplicationCategoryType": "public.app-category.photography"
+      }
+    }
+  },
+  "formFactors": [
+    "desktop"
+  ]
+}

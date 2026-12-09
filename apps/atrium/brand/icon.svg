@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Atrium · 光庭 — app icon master (original artwork). A skylight seen from below lets the sun
+       into a limestone room: the beam crosses the room past a framed photograph and lands on the
+       floor as a warm patch crossed by the skylight's bars.
+       macOS grid: an 824 px rounded square centred on the 1024 canvas, a soft drop shadow. -->
+  <defs>
+    <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f7f1e6"/>
+      <stop offset="1" stop-color="#e8dac5"/>
+    </linearGradient>
+    <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d8c3a4"/>
+      <stop offset="1" stop-color="#c9ad86"/>
+    </linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#3b6fc0"/>
+      <stop offset="1" stop-color="#97c0ee"/>
+    </linearGradient>
+    <linearGradient id="beam" x1="0" y1="0" x2="0.5" y2="1">
+      <stop offset="0" stop-color="#fffaf0" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#ffe2a8" stop-opacity="0.32"/>
+    </linearGradient>
+    <linearGradient id="patch" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffd682"/>
+      <stop offset="1" stop-color="#f2a33a"/>
+    </linearGradient>
+    <linearGradient id="photoSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6b06a"/>
+      <stop offset="1" stop-color="#fbe3b9"/>
+    </linearGradient>
+    <clipPath id="squircle"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    <filter id="drop" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="14"/>
+      <feOffset dy="12"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.3"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="9"/></filter>
+  </defs>
+  <g filter="url(#drop)">
+    <g clip-path="url(#squircle)">
+      <rect x="100" y="100" width="824" height="824" fill="url(#wall)"/>
+      <rect x="100" y="664" width="824" height="260" fill="url(#floor)"/>
+      <!-- a framed photograph on the wall: a mat, and a sunset over hills -->
+      <rect x="182" y="404" width="214" height="166" fill="#000" opacity="0.28" filter="url(#soft)" transform="translate(0,10)"/>
+      <rect x="176" y="392" width="214" height="166" fill="#2b2621"/>
+      <rect x="190" y="406" width="186" height="138" fill="#fbf8f1"/>
+      <rect x="214" y="428" width="138" height="94" fill="url(#photoSky)"/>
+      <circle cx="306" cy="466" r="12" fill="#fff6dc"/>
+      <path d="M214 522 L214 494 Q246 470 272 488 Q300 466 330 484 Q342 478 352 482 L352 522 Z" fill="#7a4e3e"/>
+      <path d="M214 522 L214 506 Q262 494 300 504 Q330 496 352 502 L352 522 Z" fill="#4f3430"/>
+      <!-- the skylight: an opening in the ceiling, sky beyond, steel bars -->
+      <polygon points="300,150 650,150 624,288 326,288" fill="#2b2621"/>
+      <polygon points="320,166 630,166 608,272 342,272" fill="url(#sky)"/>
+      <ellipse cx="560" cy="200" rx="48" ry="14" fill="#ffffff" opacity="0.55"/>
+      <rect x="467" y="166" width="16" height="106" fill="#2b2621"/>
+      <polygon points="330,212 620,212 618,226 332,226" fill="#2b2621"/>
+      <!-- its light, falling across the room -->
+      <polygon points="326,288 624,288 846,664 506,664" fill="url(#beam)"/>
+      <!-- the patch of sun on the floor, crossed by the bars' shadows -->
+      <polygon points="506,664 846,664 892,800 532,800" fill="url(#patch)"/>
+      <polygon points="680,664 698,664 726,800 708,800" fill="#cf8429" opacity="0.7"/>
+      <polygon points="516,726 867,726 873,744 520,744" fill="#cf8429" opacity="0.7"/>
+    </g>
+  </g>
+</svg>

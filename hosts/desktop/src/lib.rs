@@ -57,6 +57,28 @@ pub struct Spec {
 
 static SPEC: std::sync::OnceLock<Spec> = std::sync::OnceLock::new();
 
+/// An ordinary app window instead of a pet: a title bar over the content (the scene fills the
+/// window), resizable, full screen, a Dock icon and the app menu. Frames follow the display
+/// (a display link, up to 120 Hz on ProMotion) while the page asks for them.
+#[derive(Debug, Clone)]
+pub struct AppWindow {
+    /// smallest content size, logical px
+    pub min_size: (f64, f64),
+}
+
+static APP_WINDOW: std::sync::OnceLock<AppWindow> = std::sync::OnceLock::new();
+
+/// The app window's settings when the binary runs one (`run_app`), else `None` (a pet).
+pub fn app_window() -> Option<&'static AppWindow> {
+    APP_WINDOW.get()
+}
+
+/// Run an app in an ordinary window (see [`AppWindow`]); everything else is as [`run`].
+pub fn run_app(spec: Spec, window: AppWindow) -> ! {
+    let _ = APP_WINDOW.set(window);
+    run(spec)
+}
+
 pub fn spec() -> &'static Spec {
     SPEC.get().expect("threert_desktop::run sets the spec")
 }
@@ -75,6 +97,19 @@ thread_local! {
     static RNG: Cell<u64> = const { Cell::new(0x9e37_79b9_7f4a_7c15) };
     /// the page's context (set once the page exists)
     static PAGE: Cell<Option<Ctx>> = const { Cell::new(None) };
+    /** --record: the page's clock (ms), advanced by the host instead of by the wall clock */
+    static VCLOCK: Cell<Option<f64>> = const { Cell::new(None) };
+    static RECORDING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Page time: the virtual clock while recording (--record), else the real one.
+pub fn clock() -> f64 {
+    VCLOCK.with(|v| v.get()).unwrap_or_else(rt::page_now)
+}
+
+/// --record: write the frames the page draws from now on (true), or stop writing (false).
+pub fn set_recording(on: bool) {
+    RECORDING.with(|r| r.set(on));
 }
 
 pub fn page() -> Option<Ctx> {
@@ -93,6 +128,8 @@ pub enum HostRequest {
     /// float above other windows (true) or sit at the normal window level
     OnTop(bool),
     Cursor(String),
+    /// enter (true) or leave (false) full screen, or toggle (None)
+    Fullscreen(Option<bool>),
     /** start a fresh copy of the app and quit (the page asked to move house) */
     Relaunch,
 }
@@ -112,6 +149,8 @@ pub fn request(r: HostRequest) {
 #[derive(Debug, Clone)]
 pub enum UserEvent {
     Wake,
+    /// the display link fired: the frame being prepared reaches the screen at this page time (ms)
+    Vsync(u64),
 }
 
 pub struct Opts {
@@ -129,6 +168,9 @@ pub struct Opts {
     pub data_dir: Option<PathBuf>,
     pub bench: Option<String>,
     pub scene: Option<String>,
+    /** --record <out.mp4>: render offline on a virtual clock and pipe frames to ffmpeg (headless) */
+    pub record: Option<String>,
+    pub record_fps: f64,
 }
 
 fn parse_opts(spec: &Spec) -> Opts {
@@ -156,7 +198,7 @@ fn parse_opts(spec: &Spec) -> Opts {
         resources,
         fps: get("--fps").and_then(|s| s.parse().ok()).unwrap_or(spec.fps),
         size,
-        dock: has("--dock"),
+        dock: has("--dock") || APP_WINDOW.get().is_some(),
         reset: has("--reset"),
         headless,
         shot: get("--shot"),
@@ -167,6 +209,8 @@ fn parse_opts(spec: &Spec) -> Opts {
         data_dir: get("--data-dir").map(PathBuf::from),
         bench: get("--bench"),
         scene: get("--scene"),
+        record: get("--record"),
+        record_fps: get("--record-fps").and_then(|s| s.parse().ok()).unwrap_or(60.0),
     }
 }
 
@@ -174,7 +218,7 @@ static TOOLS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 
 fn install_sys(c: Ctx, sys: Value) {
     let def = |name: &str, f: Value| sys.set(c, name, f);
-    def("now", c.function(|c, _, _| Ok(c.num(rt::page_now()))));
+    def("now", c.function(|c, _, _| Ok(c.num(clock()))));
     def("wakeAt", c.function(|c, _, a| {
         let t = a.first().map(|v| v.to_num(c)).unwrap_or(f64::INFINITY);
         WAKE_AT.with(|w| w.set(if t.is_nan() { f64::INFINITY } else { t }));
@@ -344,6 +388,8 @@ impl Page {
         canvas2d::install(c, native);
         webgpu::install(c, native);
         bridge::install(c, native, o);
+        #[cfg(feature = "os")]
+        os::install(c, native);
         c.global().set(
             c,
             "__boot",
@@ -384,7 +430,7 @@ fn pump(c: Ctx) -> f64 {
             request(HostRequest::Quit);
         }
     }
-    let now = rt::page_now();
+    let now = clock();
     if WAKE_AT.with(|w| w.get()) <= now + 0.5 {
         WAKE_AT.with(|w| w.set(f64::INFINITY));
         call_rt(c, "timers", now);
@@ -409,6 +455,9 @@ fn next_wake(next_frame: f64, occluded: bool) -> f64 {
 fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
     let (pw, ph) = ((w as f64 * dpr).round() as u32, (h as f64 * dpr).round() as u32);
     let off = webgpu::Offscreen::new(pw, ph, wgpu::TextureFormat::Bgra8Unorm);
+    if o.record.is_some() {
+        VCLOCK.with(|v| v.set(Some(0.0)));
+    }
     let page = match Page::boot(&o, w as f64, h as f64, dpr, Some(off.texture())) {
         Ok(p) => p,
         Err(e) => {
@@ -421,6 +470,9 @@ fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
     let mut frames = 0u32;
     let frame_ms = 1000.0 / o.fps.max(1.0);
     let mut next_frame = 0.0;
+    let mut last_opaque = true;
+    let mut encoder: Option<Encoder> = None;
+    let step = 1000.0 / o.record_fps.max(1.0);
     let code = loop {
         if let Some(code) = EXIT.with(|e| e.get()) {
             break code;
@@ -436,6 +488,47 @@ fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
             }
         }
 
+        if let Some(path) = &o.record {
+            // offline: one frame per step of the virtual clock, as fast as the GPU and the encoder go
+            if WANT_FRAME.with(|f| f.get()) {
+                WANT_FRAME.with(|f| f.set(false));
+                webgpu::set_window_target(off.texture(), w as f64, h as f64);
+                call_rt(c, "frame", now);
+                let fr = webgpu::end_window_frame();
+                webgpu::wait_idle();
+                if fr.drew {
+                    frames += 1;
+                    last_opaque = fr.opaque;
+                    if RECORDING.with(|r| r.get()) {
+                        encoder.get_or_insert_with(|| Encoder::start(path, pw, ph, o.record_fps)).frame(off.texture());
+                    }
+                    if let Some(p) = SHOT.with(|s| s.borrow_mut().take()) {
+                        write_shot(off.texture(), &p, fr.opaque);
+                    }
+                }
+                VCLOCK.with(|v| v.set(Some(now + step)));
+                continue;
+            }
+            // nothing to draw
+            let wake = WAKE_AT.with(|w| w.get());
+            if let Some(enc) = encoder.as_mut().filter(|_| RECORDING.with(|r| r.get()) && frames > 0) {
+                // while recording, a pause is part of the video: the picture stays on screen for as
+                // long as page time passes (in real time when only native work can end it)
+                if !wake.is_finite() {
+                    std::thread::sleep(Duration::from_secs_f64(step / 1000.0));
+                }
+                enc.frame(off.texture());
+                VCLOCK.with(|v| v.set(Some(now + step)));
+            } else if wake.is_finite() {
+                // not recording yet: jump to the next timer
+                VCLOCK.with(|v| v.set(Some(wake.max(now))));
+            } else {
+                // wait (really) for native work to answer
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            webgpu::poll();
+            continue;
+        }
         if WANT_FRAME.with(|f| f.get()) && now >= next_frame {
             WANT_FRAME.with(|f| f.set(false));
             next_frame = (next_frame + frame_ms).max(now);
@@ -444,6 +537,7 @@ fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
             let fr = webgpu::end_window_frame();
             if fr.drew {
                 frames += 1;
+                last_opaque = fr.opaque;
                 if let Some(path) = SHOT.with(|s| s.borrow_mut().take()) {
                     write_shot(off.texture(), &path, fr.opaque);
                 } else if o.test.is_none() && frames >= o.frames {
@@ -456,6 +550,13 @@ fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
             webgpu::wait_idle();
             continue;
         }
+        // a shot asked for while the page is at rest: the picture on screen is the last frame
+        if frames > 0 && !WANT_FRAME.with(|f| f.get()) && !rt::frame_pending(c) {
+            if let Some(path) = SHOT.with(|s| s.borrow_mut().take()) {
+                webgpu::wait_idle();
+                write_shot(off.texture(), &path, last_opaque);
+            }
+        }
         webgpu::poll();
         let wake = next_wake(next_frame, false);
         let ms = (wake - rt::page_now()).clamp(0.0, 20.0);
@@ -463,6 +564,9 @@ fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
             std::thread::sleep(Duration::from_secs_f64(ms / 1000.0));
         }
     };
+    if let Some(enc) = encoder {
+        enc.finish(frames);
+    }
     #[cfg(feature = "agent")]
     {
         plugins::shutdown();
@@ -471,6 +575,48 @@ fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
     rt::reset_page();
     drop(page);
     code
+}
+
+/// `--record`: raw RGBA frames into ffmpeg's stdin, H.264 out.
+struct Encoder {
+    child: std::process::Child,
+    path: String,
+    written: u32,
+}
+
+impl Encoder {
+    fn start(path: &str, w: u32, h: u32, fps: f64) -> Encoder {
+        use std::process::{Command, Stdio};
+        if let Some(dir) = std::path::Path::new(path).parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let child = Command::new("ffmpeg")
+            .args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{w}x{h}"), "-r", &format!("{fps}"), "-i", "-"])
+            .args(["-c:v", "libx264", "-preset", "slow", "-crf", "17", "-pix_fmt", "yuv420p", "-movflags", "+faststart", path])
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("ffmpeg (brew install ffmpeg)");
+        say!("recording {w}x{h} @{fps} → {path}");
+        Encoder { child, path: path.to_string(), written: 0 }
+    }
+    fn frame(&mut self, tex: &wgpu::Texture) {
+        use std::io::Write;
+        match webgpu::image::read_rgba(webgpu::device(), webgpu::queue(), tex, true, false) {
+            Ok((_, _, px)) => {
+                if let Some(stdin) = self.child.stdin.as_mut()
+                    && stdin.write_all(&px).is_ok()
+                {
+                    self.written += 1;
+                }
+            }
+            Err(e) => say!("readback failed: {e}"),
+        }
+    }
+    fn finish(mut self, drawn: u32) {
+        drop(self.child.stdin.take());
+        let ok = self.child.wait().map(|s| s.success()).unwrap_or(false);
+        say!("recorded {} frames ({} drawn) → {} ({})", self.written, drawn, self.path, if ok { "ok" } else { "ffmpeg failed" });
+    }
 }
 
 // ------------------------------------------------------------------------------- windowed
@@ -502,6 +648,23 @@ struct App {
     /// when to collect the page's loading garbage (file buffers, decoded data): JavaScriptCore
     /// collects as it allocates, and a resting page allocates nothing, so it would keep it all
     gc_at: Option<Instant>,
+    /// app windows: frames follow the display
+    proxy: Option<winit::event_loop::EventLoopProxy<UserEvent>>,
+    #[cfg(target_os = "macos")]
+    vsync: Option<mac::DisplayLink>,
+    /// the display link has had nothing to draw since (stops after a moment)
+    idle_since: Option<Instant>,
+    /// each drawn frame: the time it was made for (page ms; the display link's target for app
+    /// windows), its JavaScript time, and whether the page asked for the next frame in it (an
+    /// interval after a frame that did not is idle time, not a stall); for --stats-json
+    presents: Vec<(f64, bool)>,
+    /// JavaScript time of each frame (ms)
+    frame_js: Vec<f64>,
+    /// app windows: intervals between display-link beats while the page kept asking for frames
+    /// (a beat the main loop could not take shows up as a longer interval)
+    beats: Vec<f64>,
+    beat_prev: Option<f64>,
+    beat_wanted: bool,
 }
 
 impl App {
@@ -511,6 +674,9 @@ impl App {
     }
 
     fn create(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
+        if app_window().is_some() {
+            return self.create_app(el);
+        }
         let saved = bridge::load_window_pos();
         let mut attrs = WindowAttributes::default()
             .with_title(spec().name)
@@ -590,6 +756,105 @@ impl App {
         Ok(())
     }
 
+    /// An ordinary window: the scene fills it under a transparent title bar.
+    fn create_app(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
+        let aw = app_window().expect("app window");
+        let saved = bridge::load_window_frame();
+        let (w0, h0) = saved.map(|f| (f.2.max(aw.min_size.0), f.3.max(aw.min_size.1))).unwrap_or(self.o.size);
+        let mut attrs = WindowAttributes::default()
+            .with_title(spec().name)
+            .with_inner_size(LogicalSize::new(w0, h0))
+            .with_min_inner_size(LogicalSize::new(aw.min_size.0, aw.min_size.1))
+            .with_resizable(true)
+            .with_visible(false);
+        #[cfg(target_os = "macos")]
+        {
+            use winit::platform::macos::WindowAttributesExtMacOS;
+            attrs = attrs.with_titlebar_transparent(true).with_fullsize_content_view(true).with_title_hidden(true);
+        }
+        if let Some((x, y, _, _)) = saved {
+            attrs = attrs.with_position(LogicalPosition::new(x, y));
+        }
+        let window = Arc::new(el.create_window(attrs).map_err(|e| format!("window: {e}"))?);
+        if saved.is_none() {
+            if let Some(m) = window.current_monitor().or_else(|| el.primary_monitor()) {
+                let s = m.scale_factor();
+                let size = m.size().to_logical::<f64>(s);
+                let pos = m.position().to_logical::<f64>(s);
+                window.set_outer_position(LogicalPosition::new(pos.x + (size.width - w0) / 2.0, pos.y + (size.height - h0) / 2.0 - 20.0));
+            }
+        }
+        let scale = window.scale_factor();
+        let size = window.inner_size();
+        let surface = webgpu::instance().create_surface(window.clone()).map_err(|e| format!("surface: {e}"))?;
+        let caps = surface.get_capabilities(webgpu::adapter());
+        let alpha_mode = if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) { wgpu::CompositeAlphaMode::Opaque } else { caps.alpha_modes[0] };
+        let format = if caps.formats.contains(&wgpu::TextureFormat::Bgra8Unorm) { wgpu::TextureFormat::Bgra8Unorm } else { caps.formats[0] };
+        let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
+            usage |= wgpu::TextureUsages::COPY_SRC;
+        }
+        let config = wgpu::SurfaceConfiguration {
+            usage,
+            format,
+            width: size.width.max(1),
+            height: size.height.max(1),
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode,
+            view_formats: vec![],
+        };
+        surface.configure(webgpu::device(), &config);
+        window.set_ime_allowed(true);
+        #[cfg(target_os = "macos")]
+        {
+            mac::configure_app_window(&window);
+            if let Some(p) = self.proxy.clone() {
+                self.vsync = mac::DisplayLink::new(p);
+                if let (Some(v), Some(d)) = (&self.vsync, mac::window_display(&window)) {
+                    v.set_display(d);
+                }
+            }
+        }
+        // shown at once (the window is black until the first frame): a layer that is not on screen
+        // gets no new drawables, so the frame after the first present would wait ~1 s for one
+        window.set_visible(true);
+        self.win = Some(Win { window, surface, config, scale, occluded: false, passthrough: false, cursor: (-1.0, -1.0) });
+        let (lw, lh) = self.logical();
+        let page = Page::boot(&self.o, lw, lh, scale, None)?;
+        self.page = Some(page);
+        WANT_FRAME.with(|w| w.set(true));
+        Ok(())
+    }
+
+    /// App windows: draw on the display's beat. `at` = page time (ms) the frame reaches the screen.
+    fn vsync(&mut self, el: &ActiveEventLoop, at: f64) {
+        #[cfg(target_os = "macos")]
+        if let Some(v) = &self.vsync {
+            v.consumed();
+        }
+        let Some(page) = &self.page else { return };
+        let c = page.ctx();
+        let now = pump(c);
+        self.apply_requests();
+        let occluded = self.win.as_ref().is_some_and(|w| w.occluded);
+        if self.o.stats.is_some() && self.beats.len() < 200_000 {
+            if let Some(prev) = self.beat_prev.filter(|_| self.beat_wanted && !occluded) {
+                self.beats.push(at - prev);
+            }
+        }
+        self.beat_prev = Some(at);
+        let at = at.max(now);
+        if WANT_FRAME.with(|f| f.get()) && !occluded && at + 2.0 >= self.next_frame {
+            WANT_FRAME.with(|f| f.set(false));
+            self.next_frame = (self.next_frame + 1000.0 / self.fps).max(at - 2.0);
+            self.render(at);
+            self.apply_requests();
+        }
+        self.beat_wanted = WANT_FRAME.with(|f| f.get()) || self.page.as_ref().is_some_and(|p| rt::frame_pending(p.ctx()));
+        self.step(el);
+    }
+
     fn set_passthrough(&mut self, on: bool) {
         let Some(w) = self.win.as_mut() else { return };
         if w.passthrough != on {
@@ -649,6 +914,15 @@ impl App {
                     }
                 }
                 HostRequest::Fps(f) => self.fps = f.clamp(1.0, 120.0),
+                HostRequest::Fullscreen(on) => {
+                    if let Some(w) = &self.win {
+                        let now = w.window.fullscreen().is_some();
+                        let want = on.unwrap_or(!now);
+                        if want != now {
+                            w.window.set_fullscreen(want.then_some(winit::window::Fullscreen::Borderless(None)));
+                        }
+                    }
+                }
                 HostRequest::Focus => {
                     if let Some(w) = &self.win {
                         w.window.focus_window();
@@ -694,8 +968,10 @@ impl App {
         };
         let (lw, lh) = (w.config.width as f64 / w.scale, w.config.height as f64 / w.scale);
         webgpu::set_window_target(&frame.texture, lw, lh);
+        let js0 = Instant::now();
         call_rt(c, "frame", now);
         let fr = webgpu::end_window_frame();
+        let js_ms = js0.elapsed().as_secs_f64() * 1000.0;
         if debug() {
             say!("frame {} drew={} blitted={} opaque={} size={}x{} fmt={:?} alpha={:?}", self.frames, fr.drew, fr.blitted, fr.opaque, w.config.width, w.config.height, w.config.format, w.config.alpha_mode);
         }
@@ -706,6 +982,11 @@ impl App {
             w.window.pre_present_notify();
             frame.present();
             self.frames += 1;
+            if self.o.stats.is_some() && self.presents.len() < 200_000 {
+                let continued = WANT_FRAME.with(|f| f.get()) || rt::frame_pending(c);
+                self.presents.push((now, continued));
+                self.frame_js.push(js_ms);
+            }
             if self.ttff.is_none() {
                 let t = self.started.elapsed().as_secs_f64() * 1000.0;
                 self.ttff = Some(t);
@@ -730,13 +1011,36 @@ impl App {
             return;
         }
         let occluded = self.win.as_ref().is_some_and(|w| w.occluded);
-        if WANT_FRAME.with(|f| f.get()) && !occluded && now >= self.next_frame {
+        #[cfg(target_os = "macos")]
+        let vsynced = self.vsync.is_some();
+        #[cfg(not(target_os = "macos"))]
+        let vsynced = false;
+        if vsynced {
+            #[cfg(target_os = "macos")]
+            if let Some(v) = &self.vsync {
+                if WANT_FRAME.with(|f| f.get()) && !occluded {
+                    self.idle_since = None;
+                    v.start();
+                } else if v.running() {
+                    let since = *self.idle_since.get_or_insert_with(Instant::now);
+                    if since.elapsed() > Duration::from_millis(500) {
+                        v.stop();
+                        self.idle_since = None;
+                    }
+                }
+            }
+        } else if WANT_FRAME.with(|f| f.get()) && !occluded && now >= self.next_frame {
             WANT_FRAME.with(|f| f.set(false));
             self.next_frame = (self.next_frame + 1000.0 / self.fps).max(now);
             self.render(now);
             self.apply_requests();
         }
         webgpu::poll();
+        // a full collection blocks the page for as long as its heap is big (0.6 s for 40k photos'
+        // worth of data): only at rest, never in the middle of an animation
+        if self.gc_at.is_some_and(|t| Instant::now() >= t) && WANT_FRAME.with(|f| f.get()) {
+            self.gc_at = Some(Instant::now() + Duration::from_secs(1));
+        }
         if self.gc_at.is_some_and(|t| Instant::now() >= t) {
             self.gc_at = None;
             rt::collect_garbage(c);
@@ -744,7 +1048,7 @@ impl App {
                 say!("collected the page's loading garbage");
             }
         }
-        let wake = next_wake(self.next_frame, occluded);
+        let wake = next_wake(if vsynced { f64::INFINITY } else { self.next_frame }, occluded);
         let mut until = wake.is_finite().then(|| Instant::now() + Duration::from_secs_f64((wake - rt::page_now()).max(0.0) / 1000.0));
         if let Some(t) = self.gc_at {
             until = Some(until.map_or(t, |u| u.min(t)));
@@ -756,7 +1060,14 @@ impl App {
         if let Some(w) = &self.win {
             if let Ok(p) = w.window.outer_position() {
                 let l = p.to_logical::<f64>(w.scale);
-                bridge::save_window_pos(l.x, l.y);
+                if app_window().is_some() {
+                    if w.window.fullscreen().is_none() {
+                        let s = w.window.inner_size().to_logical::<f64>(w.scale);
+                        bridge::save_window_frame(l.x, l.y, s.width, s.height);
+                    }
+                } else {
+                    bridge::save_window_pos(l.x, l.y);
+                }
             }
         }
         if let Some(page) = &self.page {
@@ -768,8 +1079,45 @@ impl App {
             voice::shutdown();
         }
         if let Some(path) = &self.o.stats {
-            let s = serde_json::json!({ "frames": self.frames, "ttff_ms": self.ttff, "uptime_s": self.started.elapsed().as_secs_f64() });
+            // pacing: intervals between presents (the first second, loading, left out)
+            let first = self.presents.first().map(|p| p.0).unwrap_or(0.0);
+            let start = self.presents.iter().position(|p| p.0 > first + 1000.0).unwrap_or(0);
+            // app windows: display-link beats while the page wanted frames (the first second left
+            // out); pets: intervals between frames that asked for another
+            let skip = self.beats.iter().scan(0.0, |t, d| { *t += d; Some(*t) }).position(|t| t > 1000.0).unwrap_or(0);
+            let mut iv: Vec<f64> = if self.beats.is_empty() {
+                self.presents[start..].windows(2).filter(|p| p[0].1).map(|p| p[1].0 - p[0].0).collect()
+            } else {
+                self.beats[skip..].to_vec()
+            };
+            let mut js: Vec<f64> = self.frame_js[start..].to_vec();
+            #[cfg(target_os = "macos")]
+            let period = self.vsync.as_ref().map(|v| v.period() * 1000.0).filter(|p| *p > 0.0).unwrap_or(1000.0 / self.fps);
+            #[cfg(not(target_os = "macos"))]
+            let period = 1000.0 / self.fps;
+            let long = iv.iter().filter(|&&d| d > period * 1.5).count();
+            let missed: f64 = iv.iter().map(|&d| ((d / period).round() - 1.0).max(0.0)).sum();
+            let pct = |v: &mut Vec<f64>, q: f64| {
+                if v.is_empty() {
+                    return 0.0;
+                }
+                v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                v[((v.len() - 1) as f64 * q).round() as usize]
+            };
+            let s = serde_json::json!({
+                "frames": self.frames, "ttff_ms": self.ttff, "uptime_s": self.started.elapsed().as_secs_f64(),
+                "period_ms": period,
+                "interval_ms": { "p50": pct(&mut iv, 0.5), "p95": pct(&mut iv, 0.95), "p99": pct(&mut iv, 0.99), "max": iv.iter().cloned().fold(0.0, f64::max), "n": iv.len() },
+                "long_frames": long,
+                "missed_vsyncs": missed,
+                "idle_gaps": self.presents[start..].windows(2).filter(|p| !p[0].1).count(),
+                "frame_js_ms": { "p50": pct(&mut js, 0.5), "p95": pct(&mut js, 0.95), "p99": pct(&mut js, 0.99), "max": js.iter().cloned().fold(0.0, f64::max) },
+            });
             let _ = std::fs::write(path, s.to_string());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.vsync = None;
         }
         say!("exit {code}: {} frames in {:.1}s", self.frames, self.started.elapsed().as_secs_f64());
         rt::reset_page();
@@ -790,8 +1138,19 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn user_event(&mut self, el: &ActiveEventLoop, ev: UserEvent) {
-        let UserEvent::Wake = ev;
-        self.step(el);
+        match ev {
+            UserEvent::Wake => self.step(el),
+            UserEvent::Vsync(host) => {
+                #[cfg(target_os = "macos")]
+                let at = rt::page_now() + mac::host_time_from_now_ms(host);
+                #[cfg(not(target_os = "macos"))]
+                let at = {
+                    let _ = host;
+                    rt::page_now()
+                };
+                self.vsync(el, at);
+            }
+        }
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
@@ -812,6 +1171,12 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 WANT_FRAME.with(|f| f.set(true));
             }
+            #[cfg(target_os = "macos")]
+            WindowEvent::Moved(_) => {
+                if let (Some(v), Some(d)) = (&self.vsync, mac::window_display(&w.window)) {
+                    v.set_display(d);
+                }
+            }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 w.scale = scale_factor;
                 WANT_FRAME.with(|f| f.set(true));
@@ -830,6 +1195,11 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CursorMoved { position, .. } => {
                 let (x, y) = (position.x / w.scale, position.y / w.scale);
                 w.cursor = (x, y);
+                if app_window().is_some() {
+                    input(c, "move", x, y, 0.0, None);
+                    self.step(el);
+                    return;
+                }
                 // the tracking area (mac::track_mouse) reports moves over the window whether it
                 // takes the mouse or not, so the window flips here, on the move that needs it
                 if buttons_held(self.buttons_down) {
@@ -874,12 +1244,18 @@ impl ApplicationHandler<UserEvent> for App {
                     }
                 }
             }
-            WindowEvent::MouseWheel { delta, .. } => {
+            WindowEvent::MouseWheel { delta, phase, .. } => {
                 let (dx, dy, lines) = match delta {
                     MouseScrollDelta::LineDelta(x, y) => (x as f64 * 40.0, y as f64 * 40.0, 1.0),
                     MouseScrollDelta::PixelDelta(p) => (p.x / w.scale, p.y / w.scale, 0.0),
                 };
-                input(c, "wheel", dx, dy, lines, None);
+                let phase = match phase {
+                    winit::event::TouchPhase::Started => "start",
+                    winit::event::TouchPhase::Moved => "move",
+                    winit::event::TouchPhase::Ended => "end",
+                    winit::event::TouchPhase::Cancelled => "cancel",
+                };
+                input(c, "wheel", dx, dy, lines, Some(phase));
             }
             WindowEvent::PinchGesture { delta, .. } => input(c, "pinch", delta, 0.0, 0.0, None),
             WindowEvent::RotationGesture { delta, .. } => input(c, "twist", delta as f64, 0.0, 0.0, None),
@@ -891,6 +1267,16 @@ impl ApplicationHandler<UserEvent> for App {
                 input(c, "mods", mods as f64, 0.0, 0.0, None);
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
+                if event.state == ElementState::Released {
+                    let mods = (self.modifiers.super_key() as u32) | ((self.modifiers.control_key() as u32) << 1) | ((self.modifiers.alt_key() as u32) << 2) | ((self.modifiers.shift_key() as u32) << 3);
+                    let name = match &event.logical_key {
+                        Key::Named(n) => format!("{n:?}"),
+                        Key::Character(s) => s.to_string(),
+                        _ => String::new(),
+                    };
+                    let name = if name == "Space" { " ".to_string() } else { name };
+                    input(c, "keyup", mods as f64, 0.0, 0.0, Some(&name));
+                }
                 if event.state == ElementState::Pressed {
                     let mods = (self.modifiers.super_key() as u32) | ((self.modifiers.control_key() as u32) << 1) | ((self.modifiers.alt_key() as u32) << 2) | ((self.modifiers.shift_key() as u32) << 3);
                     let name = match &event.logical_key {
@@ -908,7 +1294,7 @@ impl ApplicationHandler<UserEvent> for App {
                         _ => String::new(),
                     };
                     let text = event.text.as_ref().map(|t| t.to_string()).unwrap_or_default();
-                    input(c, "key", mods as f64, 0.0, 0.0, Some(&format!("{name}\u{0}{text}")));
+                    input(c, "key", mods as f64, if event.repeat { 1.0 } else { 0.0 }, 0.0, Some(&format!("{name}\u{0}{text}")));
                 }
             }
             WindowEvent::Ime(ime) => match ime {
@@ -970,7 +1356,7 @@ pub fn run(spec: Spec) -> ! {
         builder.with_activation_policy(if o.dock { ActivationPolicy::Regular } else { ActivationPolicy::Accessory });
         // a pet starts in the background: launching it (at login, say) leaves your app active
         builder.with_activate_ignoring_other_apps(o.dock);
-        builder.with_default_menu(false);
+        builder.with_default_menu(app_window().is_some());
     }
     let el = builder.build().expect("event loop");
     let waker = Mutex::new(el.create_proxy());
@@ -992,6 +1378,15 @@ pub fn run(spec: Spec) -> ! {
         buttons_down: 0,
         skipped: 0,
         gc_at: None,
+        proxy: Some(el.create_proxy()),
+        #[cfg(target_os = "macos")]
+        vsync: None,
+        idle_since: None,
+        presents: Vec::new(),
+        frame_js: Vec::new(),
+        beats: Vec::new(),
+        beat_prev: None,
+        beat_wanted: false,
     };
     if let Err(e) = el.run_app(&mut app) {
         say!("event loop: {e}");

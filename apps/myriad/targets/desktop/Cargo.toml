@@ -1,0 +1,9 @@
+[package]
+name = "myriad"
+description = "Myriad: Every photo you have taken, as one living galaxy you fly through."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+threert-desktop = { workspace = true, features = ["photos"] }

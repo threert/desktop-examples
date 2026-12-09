@@ -79,3 +79,143 @@ pub fn stay_in_background(window: &Window) {
         let _: () = unsafe { msg_send![&w, _setPreventsActivation: Bool::YES] };
     }
 }
+
+// ------------------------------------------------------------------------------ display link
+
+/// The start of CoreVideo's `CVTimeStamp` (only `host_time` is read).
+#[repr(C)]
+struct CVTimeStamp {
+    version: u32,
+    video_time_scale: i32,
+    video_time: i64,
+    host_time: u64,
+}
+
+type CVDisplayLinkRef = *mut std::ffi::c_void;
+type OutputCallback = extern "C" fn(CVDisplayLinkRef, *const CVTimeStamp, *const CVTimeStamp, u64, *mut u64, *mut std::ffi::c_void) -> i32;
+
+#[link(name = "CoreVideo", kind = "framework")]
+unsafe extern "C" {
+    fn CVDisplayLinkCreateWithActiveCGDisplays(out: *mut CVDisplayLinkRef) -> i32;
+    fn CVDisplayLinkSetOutputCallback(link: CVDisplayLinkRef, cb: OutputCallback, ctx: *mut std::ffi::c_void) -> i32;
+    fn CVDisplayLinkSetCurrentCGDisplay(link: CVDisplayLinkRef, display: u32) -> i32;
+    fn CVDisplayLinkStart(link: CVDisplayLinkRef) -> i32;
+    fn CVDisplayLinkStop(link: CVDisplayLinkRef) -> i32;
+    fn CVDisplayLinkIsRunning(link: CVDisplayLinkRef) -> u8;
+    fn CVDisplayLinkGetActualOutputVideoRefreshPeriod(link: CVDisplayLinkRef) -> f64;
+    fn CVDisplayLinkRelease(link: CVDisplayLinkRef);
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGMainDisplayID() -> u32;
+}
+
+struct LinkState {
+    proxy: std::sync::Mutex<winit::event_loop::EventLoopProxy<crate::UserEvent>>,
+    /// a Vsync event is on its way and not handled yet: don't queue another
+    pending: std::sync::atomic::AtomicBool,
+}
+
+extern "C" fn on_vsync(_: CVDisplayLinkRef, _now: *const CVTimeStamp, out: *const CVTimeStamp, _: u64, _: *mut u64, ctx: *mut std::ffi::c_void) -> i32 {
+    let st = unsafe { &*(ctx as *const LinkState) };
+    if st.pending.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return 0;
+    }
+    let host = unsafe { (*out).host_time };
+    if let Ok(p) = st.proxy.lock() {
+        let _ = p.send_event(crate::UserEvent::Vsync(host));
+    }
+    0
+}
+
+/// The display's refresh as events on the main loop: `UserEvent::Vsync(host time the frame
+/// reaches the screen)`, at most one in flight. Runs only while started.
+pub struct DisplayLink {
+    link: CVDisplayLinkRef,
+    state: Box<LinkState>,
+}
+
+impl DisplayLink {
+    pub fn new(proxy: winit::event_loop::EventLoopProxy<crate::UserEvent>) -> Option<DisplayLink> {
+        let mut link: CVDisplayLinkRef = std::ptr::null_mut();
+        if unsafe { CVDisplayLinkCreateWithActiveCGDisplays(&mut link) } != 0 || link.is_null() {
+            return None;
+        }
+        let state = Box::new(LinkState { proxy: std::sync::Mutex::new(proxy), pending: std::sync::atomic::AtomicBool::new(false) });
+        unsafe {
+            CVDisplayLinkSetOutputCallback(link, on_vsync, (&*state as *const LinkState).cast_mut().cast());
+            CVDisplayLinkSetCurrentCGDisplay(link, CGMainDisplayID());
+        }
+        Some(DisplayLink { link, state })
+    }
+    pub fn set_display(&self, display: u32) {
+        unsafe { CVDisplayLinkSetCurrentCGDisplay(self.link, display) };
+    }
+    pub fn start(&self) {
+        if unsafe { CVDisplayLinkIsRunning(self.link) } == 0 {
+            self.state.pending.store(false, std::sync::atomic::Ordering::Release);
+            unsafe { CVDisplayLinkStart(self.link) };
+        }
+    }
+    pub fn stop(&self) {
+        if unsafe { CVDisplayLinkIsRunning(self.link) } != 0 {
+            unsafe { CVDisplayLinkStop(self.link) };
+        }
+    }
+    pub fn running(&self) -> bool {
+        unsafe { CVDisplayLinkIsRunning(self.link) != 0 }
+    }
+    /// the Vsync event was handled: the next one may come
+    pub fn consumed(&self) {
+        self.state.pending.store(false, std::sync::atomic::Ordering::Release);
+    }
+    /// seconds between frames on the current display (0 unknown)
+    #[allow(dead_code)]
+    pub fn period(&self) -> f64 {
+        unsafe { CVDisplayLinkGetActualOutputVideoRefreshPeriod(self.link) }
+    }
+}
+
+impl Drop for DisplayLink {
+    fn drop(&mut self) {
+        unsafe {
+            CVDisplayLinkStop(self.link);
+            CVDisplayLinkRelease(self.link);
+        }
+    }
+}
+
+/// ms from now until mach host time `host` (negative if past)
+#[allow(deprecated)] // libc marks the mach time calls deprecated in favour of the mach2 crate
+pub fn host_time_from_now_ms(host: u64) -> f64 {
+    static TB: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
+    let (numer, denom) = *TB.get_or_init(|| {
+        let mut info = libc::mach_timebase_info { numer: 0, denom: 0 };
+        unsafe { libc::mach_timebase_info(&mut info) };
+        (info.numer.max(1), info.denom.max(1))
+    });
+    let now = unsafe { libc::mach_absolute_time() };
+    let ticks = host as f64 - now as f64;
+    ticks * numer as f64 / denom as f64 / 1e6
+}
+
+/// The CoreGraphics display the window is on (for the display link)
+pub fn window_display(window: &Window) -> Option<u32> {
+    let w = ns_window(window)?;
+    let screen = w.screen()?;
+    let desc = screen.deviceDescription();
+    let key = objc2_foundation::NSString::from_str("NSScreenNumber");
+    let n = unsafe { desc.objectForKey(&key) }?;
+    let n: u32 = unsafe { msg_send![&n, unsignedIntValue] };
+    Some(n)
+}
+
+/// The app window's look: the scene runs under a transparent title bar; full screen is allowed.
+pub fn configure_app_window(window: &Window) {
+    let Some(w) = ns_window(window) else { return };
+    unsafe {
+        w.setCollectionBehavior(NSWindowCollectionBehavior::FullScreenPrimary | NSWindowCollectionBehavior::Managed);
+        w.setBackgroundColor(Some(&objc2_app_kit::NSColor::blackColor()));
+    }
+}
