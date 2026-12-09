@@ -14,7 +14,7 @@ same frame governor) on two hosts:
 
 Apple M3 Max, macOS 26.6.2, 2026-12-06 23:06–23:39, every run valid (screen awake and unlocked,
 no keyboard or mouse input while sampling). Helmets: 3 interleaved runs per scenario (the ASTC
-variant 2); Hotline: 2. CPU is percent of one core summed over every process of the app
+variant 2). CPU is percent of one core summed over every process of the app
 (median, range in brackets); memory is the summed physical footprint. Lower is better.
 
 ### Helmet, lite renderer (apps/helmet)
@@ -64,20 +64,6 @@ between sessions on this machine (both hosts were lower in this one), so compare
 | memory, at rest | 75 MB | 177 MB | -58 % |
 | memory, spinning, 60 fps | 509 MB | 613 MB | -17 % |
 
-### Hotline
-
-![Hotline](../docs/bench-hotline.png)
-
-| | ThreeRT native | Electron 44 | native vs Electron |
-|---|---|---|---|
-| on disk | **6.0 MiB** | 291.4 MiB | -98 % |
-| processes | **1** | 4 | |
-| first frame (median of all launches) | 0.71 s | 0.99 s | -29 % |
-| CPU, at rest (idle gestures) | 0.81 % (0.81–1.06) | 1.32 % (1.32–1.51) | -39 % |
-| CPU, agent working, 30 fps | 18.62 % (18.62–19.27) | 22.83 % (22.83–25.62) | -18 % |
-| memory, at rest (idle gestures) | 399 MB | 474 MB | -16 % |
-| memory, agent working, 30 fps | 793 MB | 891 MB | -11 % |
-
 **Reading it.**
 
 * **At rest a pet costs nothing natively**: 0.00–0.02 % CPU for both helmets (no frames, no
@@ -85,7 +71,7 @@ between sessions on this machine (both hosts were lower in this one), so compare
   Electron's four processes. The resting footprint is **55 % smaller** with lite (179 MB vs
   393 MB), 39 % with three.js, 58 % with ASTC textures (75 MB vs 177 MB).
 * **While it animates, the native host needs a third less CPU** for the same app.js: −39 % with
-  lite (13.3 % vs 21.7 %), −35 % with three.js (16.8 % vs 25.7 %), −18 % for Hotline at work.
+  lite (13.3 % vs 21.7 %), −35 % with three.js (16.8 % vs 25.7 %).
 * **lite vs three.js, same host:** −21 % CPU spinning (13.3 % vs 16.8 %), −27 % memory at rest
   (179 MB vs 246 MB), a 132 KB app instead of 822 KB — and the same pixels.
 * **ASTC** brings the first frame to 0.13 s (Electron 0.33 s) and the helmet to 75 MB at rest.
@@ -99,15 +85,13 @@ Earlier runs, before this round's fixes, are in `results/before-fixes/`.
 
 ## How it is measured
 
-`node bench/measure.mjs --app helmet|hotline [--reps 3] [--settle 10] [--duration 30]`
+`node bench/measure.mjs --app helmet|helmet-three [--reps 3] [--settle 10] [--duration 30]`
 
 * **Same conditions.** Same window size at the display's 2× scale, same fps cap (the native host's
   frame governor; in Electron a frame-level `requestAnimationFrame` gate in the preload), MSAA on,
   a fresh data directory per run. Targets alternate order every repetition.
 * **Scenarios.** Helmet: `idle` (loaded and resting: no frames after the first) and `spin` (the
-  showcase spin, a new frame at every one of the 60 fps cap's ticks). Hotline: `idle`
-  (connected, nothing to do: the robot's sparse idle gestures are the only frames) and `work` (the
-  offline demo agent runs turns back to back: typing robot, streaming text, 30 fps). In bench
+  showcase spin, a new frame at every one of the 60 fps cap's ticks). In bench
   mode the apps ignore input and never take the mouse, so the user can keep working.
 * **Metrics.** `top -l N -s 1` over each app's whole process tree (Electron: main, GPU, renderer
   and network/utility helpers): CPU (percent of one core), MEM (physical footprint). 10–12 s
@@ -127,7 +111,7 @@ Raw data: `results/*.json`.
 
 1. **JavaScriptCore JITs only with `allow-jit`.** Ad-hoc signed without it, JSC stays in its
    interpreter: three.js's per-frame submit took 2.75 ms instead of 0.62 ms. `build.mjs` signs
-   every app (and the bare binary) with `hosts/desktop/App.entitlements`, or the app's own (Hotline adds the microphone).
+   every app (and the bare binary) with `hosts/desktop/App.entitlements`, or the app's own.
 2. **three.js r187's `WebGPURenderer.render()` starts a `requestAnimationFrame` loop that never
    stops.** A page that renders on demand still wakes every vsync. Both apps stop it after each
    render (`renderer._animation.stop()`); its bookkeeping already ran inside `render()`.
@@ -136,8 +120,7 @@ Raw data: `results/*.json`.
    as soon as a frame was deferred, so three could not stop its loop, and the loop, always first in
    the frame's callback list, claimed every frame the cap allowed. The app's own frames never ran
    (the helmet never drew in Electron) or ran late. The preload now gates whole frames: callbacks
-   queue, a due frame runs all of them, ids stay valid. (Hotline's 2026-12-05 Electron numbers
-   were taken with the old cap.)
+   queue, a due frame runs all of them, ids stay valid.
 4. **A pet should hear the mouse only over itself.** Transparent pixels must pass clicks to the
    desktop, yet the pet must notice the cursor arriving over a drawn pixel. The host used to
    watch the cursor with an `NSEvent` global monitor while its window ignored the mouse, and a
@@ -148,7 +131,7 @@ Raw data: `results/*.json`.
    window: 69 wake-ups in 3 s of moving the mouse elsewhere, 0 when inactive). A click made the
    pet active, and so did launching it; now neither does (the window flag behind a
    non-activating `NSPanel`; the app takes the keyboard only when its page calls
-   `desktop.focus()`, as Hotline does on a click). Measured on the helmet, 3 s of moving the mouse
+   `desktop.focus()`, e.g. on a click). Measured on the helmet, 3 s of moving the mouse
    elsewhere on screen after you have hovered over it: 79 wake-ups and 43 ms of CPU before, 1
    and 0 ms now; after you have clicked or dragged it as well: still 1 and 0 ms. Electron's
    `forward` only sets `acceptsMouseMovedEvents`, which by itself brings a window that ignores the

@@ -5,7 +5,6 @@
 // targets alternate order every rep. The app's `--bench <scenario>` mode ignores input, so a
 // cursor passing by does not disturb a run.
 //   helmet:  idle = loaded and resting (no frames), spin = turning non-stop at the 60 fps cap
-//   hotline: idle = connected, nothing to do, work = the demo agent busy back to back
 // Metrics come from `top` over each app's whole process tree (Electron: main + GPU + renderer +
 // network/utility helpers): CPU % (one core = 100 %), MEM (physical footprint), POWER (energy
 // impact), IDLEW (idle wakeups/s); first frame = launch → the page's first rendered frame.
@@ -23,11 +22,6 @@ const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] :
 const APPS = {
   helmet: { name: "Helmet", scenarios: "idle,spin", config: null },
   "helmet-three": { name: "HelmetThree", scenarios: "idle,spin", config: null },
-  hotline: {
-    name: "Hotline", scenarios: "idle,work",
-    // onboarded, the offline demo agent, voice off: nothing waits on a network or a microphone
-    config: () => ({ v: 1, onboarded: true, agent: "demo", cwd: workspace(), permission: "read", voice: false, lang: "en", voiceLocale: "en-US", sessionId: null, fps: 30, leaves: 3 }),
-  },
 };
 const id = opt("--app", "helmet");
 /** extra app arguments for a variant, e.g. --variant tex1024 → --scene tex1024 */
@@ -40,13 +34,6 @@ const settle = Number(opt("--settle", "10"));
 const duration = Number(opt("--duration", "30"));
 const reps = Number(opt("--reps", "3"));
 const sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
-
-function workspace() {
-  const ws = "/tmp/threert-bench-ws";
-  mkdirSync(ws, { recursive: true });
-  writeFileSync(join(ws, "README.md"), "# Bench workspace\n\nA small folder the demo agent looks around.\n");
-  return ws;
-}
 
 /** Is the screen awake and unlocked? (else windows are occluded and nothing draws) */
 function screenOk() {

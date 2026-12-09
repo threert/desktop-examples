@@ -1,6 +1,6 @@
 // The host bridge: `__native.desktop` on the ThreeRT desktop host (hosts/desktop/src/bridge.rs), or
 // `__desktopShim` from the Electron baseline's preload (targets/electron/preload.js). Only the calls
-// every example has; Hotline's agent calls are not used here.
+// every example has.
 
 export interface Info {
   app: string; version: string; home: string; dataDir: string; resources: string; locale: string;

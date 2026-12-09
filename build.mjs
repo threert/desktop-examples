@@ -79,37 +79,14 @@ for (const id of ids) {
     outfile: join(out, "app.js"), logLevel: "warning",
   });
 
-  // 3. agent plugins: each a self-contained ES2020 script (engine-neutral: JSC here, QuickJS elsewhere)
-  if (existsSync(join(here, "plugins"))) {
-    mkdirSync(join(out, "plugins"), { recursive: true });
-    for (const f of readdirSync(join(here, "plugins"))) {
-      if (!f.endsWith(".ts") || f === "sdk.ts") continue;
-      await build({
-        entryPoints: [join(here, "plugins", f)],
-        bundle: true, format: "iife", platform: "neutral", target: "es2020", minify: false, legalComments: "none",
-        outfile: join(out, "plugins", f.replace(/\.ts$/, ".js")), logLevel: "warning",
-      });
-    }
-  }
   // shipped assets (prepared meshes, the helmet's glTF) go into the resources as they are
   const assets = join(here, app.assets ?? "assets");
   const skip = app.skipAssets ?? [];
   if (existsSync(assets)) cpSync(assets, out, { recursive: true, filter: (src) => !skip.some((n) => src.endsWith("/" + n)) });
   for (const n of skip) rmSync(join(out, n), { force: true, recursive: true });
-  const extra = existsSync(join(out, "plugins")) ? `, plugins: ${readdirSync(join(out, "plugins")).join(", ")}` : "";
-  console.log(`[${id}] js: runtime.js ${kib(join(out, "runtime.js"))}, app.js ${kib(join(out, "app.js"))}${extra}`);
+  console.log(`[${id}] js: runtime.js ${kib(join(out, "runtime.js"))}, app.js ${kib(join(out, "app.js"))}`);
 
-  // 4. native helpers next to the binary (Hotline's voice helper), rebuilt when their source changes
-  const helpers = Object.entries(t.helpers ?? {});
-  for (const [name, src] of helpers) {
-    const from = join(tdir, src), to = join(out, name);
-    if (!existsSync(to) || statSync(to).mtimeMs < statSync(from).mtimeMs) {
-      execFileSync("swiftc", ["-O", "-o", to, from], { stdio: "inherit" });
-      console.log(`[${id}] ${name} ${kib(to)}`);
-    }
-  }
-
-  // 5. the app bundle
+  // 3. the app bundle
   if (!flags.has("--app")) continue;
   const profile = flags.has("--release") ? "release" : "debug";
   execFileSync("cargo", ["build", "-p", id, ...(profile === "release" ? ["--release"] : [])], { cwd: root, stdio: "inherit" });
@@ -120,11 +97,7 @@ for (const id of ids) {
   mkdirSync(join(bundle, "Contents", "MacOS"), { recursive: true });
   mkdirSync(res, { recursive: true });
   copyFileSync(bin, join(bundle, "Contents", "MacOS", id));
-  const helperNames = new Set(helpers.map(([n]) => n));
-  for (const f of readdirSync(out)) {
-    if (helperNames.has(f)) copyFileSync(join(out, f), join(bundle, "Contents", "MacOS", f));
-    else cpSync(join(out, f), join(res, f), { recursive: true });
-  }
+  for (const f of readdirSync(out)) cpSync(join(out, f), join(res, f), { recursive: true });
   const plist = Object.entries(t.plist ?? {}).map(([k, v]) => `\n  <key>${esc(k)}</key><string>${esc(v)}</string>`).join("");
   writeFileSync(join(bundle, "Contents", "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -143,10 +116,9 @@ for (const id of ids) {
 </dict></plist>
 `);
   // ad-hoc signature: allow-jit (hosts/desktop/App.entitlements) is what lets JavaScriptCore JIT;
-  // an app that needs more (Hotline: the microphone) names its own file in its desktop target
+  // an app that needs more (e.g. the microphone) names its own file in its desktop target
   const ent = t.entitlements ? join(tdir, t.entitlements) : join(root, "hosts", "desktop", "App.entitlements");
   const sign = (p) => execFileSync("codesign", ["--force", "--sign", "-", "--entitlements", ent, p], { stdio: "inherit" });
-  for (const name of helperNames) if (existsSync(join(bundle, "Contents", "MacOS", name))) sign(join(bundle, "Contents", "MacOS", name));
   sign(bundle);
   sign(bin); // the bare binary too (headless tests run it directly)
   const du = execFileSync("du", ["-sk", bundle]).toString().split("\t")[0];

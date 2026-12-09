@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "typecheck": "tsc -p packages/lite && tsc -p apps/hotline && tsc -p apps/helmet && tsc -p apps/helmet-three && tsc -p apps/ferris && tsc -p apps/iconremix && tsc -p apps/pocketling"
+    "typecheck": "tsc -p packages/lite && tsc -p apps/helmet && tsc -p apps/helmet-three && tsc -p apps/ferris && tsc -p apps/iconremix && tsc -p apps/pocketling"
   },
   "devDependencies": {
     "@dimforge/rapier3d-compat": "0.12.0",
