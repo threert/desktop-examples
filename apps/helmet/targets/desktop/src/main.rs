@@ -1,7 +1,6 @@
 //! ThreeRT Helmet: the classic glTF DamagedHelmet as a desktop pet, rendered with full PBR
 //! (base colour, metal/roughness, normal, occlusion and emissive maps under image-based light).
-//! The app is `app/main.ts` (bundled to app.js); the host is the shared `threert-desktop` crate
-//! without the agent feature.
+//! The app is `app/main.ts` (bundled to app.js); the host is the shared `threert-desktop` crate.
 fn main() {
     threert_desktop::run(threert_desktop::Spec {
         name: "Helmet",

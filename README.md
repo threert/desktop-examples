@@ -9,7 +9,6 @@ consoles and handhelds, and for both of its kinds of rendering: raster on WebGPU
 
 | App | Kind | Renderer | Targets | |
 |---|---|---|---|---|
-| [Hotline](apps/hotline/README.md) | desk pet | webgpu · three.js | desktop (macOS) · Electron baseline | a coding agent lives in a pink payphone |
 | [Helmet](apps/helmet/README.md) | desk pet | webgpu · lite | desktop (macOS) · Electron baseline | the DamagedHelmet as a PBR desk toy |
 | [Helmet (three.js)](apps/helmet-three/README.md) | desk pet | webgpu · three.js | desktop (macOS) · Electron baseline | the same pet on three.js: lite's pixel reference |
 | [Ferris](apps/ferris/README.md) | desk pet | webgpu · three.js | desktop (macOS) | the Rust crab, rigged, skinned and animated |
@@ -18,18 +17,10 @@ consoles and handhelds, and for both of its kinds of rendering: raster on WebGPU
 
 ### Desk pets
 
-| [Hotline](apps/hotline/README.md) | [Helmet](apps/helmet/README.md) | [Pocketling](apps/pocketling/README.md) |
+| [Helmet](apps/helmet/README.md) | [Pocketling](apps/pocketling/README.md) | [Ferris](apps/ferris/README.md) |
 |---|---|---|
-| ![Hotline: a pink payphone with a tiny office inside](docs/hotline.jpg) | ![Helmet: the DamagedHelmet over a display stand](docs/helmet.jpg) | ![Pocketling: a teal keychain toy, its little red monster blushing on the screen](docs/pocketling.jpg) |
-| A coding agent (Claude Code, Codex, Cursor Agent, or your own plugin) lives in a pink payphone: lift the receiver to talk, the dial is speed dial, the filing cabinet holds its workspace, memory and sessions. | The classic glTF DamagedHelmet as a PBR desk toy: base colour, metal/roughness, normal, occlusion and emissive maps under image-based light. Turn it, spin it, it watches your cursor. Drawn by [lite](packages/lite/README.md), a small renderer that matches three.js pixel for pixel ([helmet-three](apps/helmet-three/README.md) is the same pet on three.js, the reference); `--scene astc` trades that for ASTC textures: 75 MB at rest, first frame in 60 ms. | Kevin Ngo's [Pocketling](https://github.com/kevintngo/pocketling), ported: a glossy keychain toy with a cel-shaded little monster on its LCD. Feed it, throw it a ball, put it to bed, rub the screen; it gets hungry and tired in real time and remembers. Drag it around the desktop and its ball chain swings. |
-
-[**Ferris**](apps/ferris/README.md): Rust's mascot as a rigged 3D crab: 25 bones, explicit skin
-weights and 11 animation clips made by a Blender script, played by three.js's `AnimationMixer`
-with procedural gaze, blinks and turns on top. He waves hello, follows your pointer with his eyes,
-snaps the claw you click, dances on a double-click, paddles his legs when you pick him up, scuttles
-sideways along his patch of desk and falls asleep when left alone.
-
-![Ferris: waving, dancing and asleep](docs/ferris.jpg)
+| ![Helmet: the DamagedHelmet over a display stand](docs/helmet.jpg) | ![Pocketling: a teal keychain toy, its little red monster blushing on the screen](docs/pocketling.jpg) | ![Ferris: waving, dancing and asleep](docs/ferris.jpg) |
+| The classic glTF DamagedHelmet as a PBR desk toy: base colour, metal/roughness, normal, occlusion and emissive maps under image-based light. Turn it, spin it, it watches your cursor. Drawn by [lite](packages/lite/README.md), a small renderer that matches three.js pixel for pixel ([helmet-three](apps/helmet-three/README.md) is the same pet on three.js, the reference); `--scene astc` trades that for ASTC textures: 75 MB at rest, first frame in 60 ms. | Kevin Ngo's [Pocketling](https://github.com/kevintngo/pocketling), ported: a glossy keychain toy with a cel-shaded little monster on its LCD. Feed it, throw it a ball, put it to bed, rub the screen; it gets hungry and tired in real time and remembers. Drag it around the desktop and its ball chain swings. | Rust's mascot as a rigged 3D crab: 25 bones, explicit skin weights and 11 animation clips made by a Blender script, played by three.js's `AnimationMixer` with procedural gaze, blinks and turns on top. He waves hello, follows your pointer with his eyes, snaps the claw you click, dances on a double-click, paddles his legs when you pick him up, scuttles sideways along his patch of desk and falls asleep when left alone. |
 
 ### Screensaver
 
@@ -49,17 +40,17 @@ accent colour, the window layout and the system sounds.
 The same `app.js` on both hosts (Apple M3 Max, medians of interleaved runs; method, every number
 and the caveats in [bench/README.md](bench/README.md)):
 
-| | Helmet (lite) native | in Electron | Helmet (three.js) native | in Electron | Hotline native | in Electron |
-|---|---|---|---|---|---|---|
-| on disk | **16.8 MiB** | 302 MiB | **7.8 MiB** | 293 MiB | **6.0 MiB** | 291 MiB |
-| processes | **1** | 4 | **1** | 4 | **1** | 4 |
-| CPU at rest | **0.00 %** | 0.10 % | **0.00 %** | 0.13 % | **0.81 %** | 1.32 % |
-| CPU while animating | **13.3 %** | 21.7 % | **16.8 %** | 25.7 % | **18.6 %** | 22.8 % |
-| memory at rest | **179 MB** | 393 MB | **246 MB** | 403 MB | **399 MB** | 474 MB |
-| memory while animating | **593 MB** | 806 MB | **663 MB** | 824 MB | **793 MB** | 891 MB |
-| first frame | **0.29 s** | 0.37 s | **0.39 s** | 0.41 s | **0.71 s** | 0.99 s |
+| | Helmet (lite) native | in Electron | Helmet (three.js) native | in Electron |
+|---|---|---|---|---|
+| on disk | **16.8 MiB** | 302 MiB | **7.8 MiB** | 293 MiB |
+| processes | **1** | 4 | **1** | 4 |
+| CPU at rest | **0.00 %** | 0.10 % | **0.00 %** | 0.13 % |
+| CPU while animating | **13.3 %** | 21.7 % | **16.8 %** | 25.7 % |
+| memory at rest | **179 MB** | 393 MB | **246 MB** | 403 MB |
+| memory while animating | **593 MB** | 806 MB | **663 MB** | 824 MB |
+| first frame | **0.29 s** | 0.37 s | **0.39 s** | 0.41 s |
 
-Animating = the helmet spinning at 60 fps, Hotline's agent at work (30 fps). With ASTC textures
+Animating = the helmet spinning at 60 fps. With ASTC textures
 (`--scene astc`) the lite helmet rests at **75 MB** (Electron 177 MB) and shows its first frame
 after **0.13 s** (Electron 0.33 s). The lite helmet draws the same pixels as the three.js one.
 
@@ -142,13 +133,13 @@ Adding a platform is the other direction: its host in `hosts/<family>/`, its ste
 ## Build and run
 
 Needs macOS 13+ on Apple silicon, Rust 1.85+ (edition 2024), Node 20+, and the Xcode command-line
-tools (`swiftc` builds Hotline's voice helper).
+tools.
 
 ```sh
 git clone --recursive https://github.com/threert/examples   # or, in a clone: git submodule update --init
 cd examples
 npm install
-node build.mjs --app --release               # → out/Hotline.app, out/Helmet.app, out/HelmetThree.app, out/IconRemix.app
+node build.mjs --app --release               # → out/Helmet.app, out/HelmetThree.app, out/Ferris.app, out/IconRemix.app, out/Pocketling.app
 open out/Helmet.app
 ```
 
@@ -161,7 +152,7 @@ Icon Remix's demo videos offline (needs ffmpeg).
 | Path | What |
 |---|---|
 | `vendor/ThreeRT` | submodule: [meshy-dev/ThreeRT](https://github.com/meshy-dev/ThreeRT) pinned at `d12248d` — `threert-jsc` (the system JavaScriptCore), `threert-rt` (event loop, timers), `threert-canvas2d`, `threert-webgpu` (`navigator.gpu` over wgpu), `threert-os` (`ThreeRT.os`: the OS's own assets), and the web-platform runtime in JS |
-| `hosts/desktop/` | crate `threert-desktop`: the desktop host the pets share. A transparent, borderless, always-on-top window on every Space; per-pixel click-through (the page answers `__desktop_hit(x, y)`; transparent pixels pass clicks to the desktop); it stays in the background (mouse moves elsewhere on screen never wake it, a click does not activate it; the page takes the keyboard with `desktop.focus()`); a demand-driven frame governor (no frame unless the page asks, none while occluded); input → page; a headless mode for tests and shots. Feature `agent`: coding-agent plugins in their own JavaScriptCore realms, the voice helper, workspace file access. `App.entitlements`: `allow-jit`, without which JavaScriptCore runs interpreter-only |
+| `hosts/desktop/` | crate `threert-desktop`: the desktop host the pets share. A transparent, borderless, always-on-top window on every Space; per-pixel click-through (the page answers `__desktop_hit(x, y)`; transparent pixels pass clicks to the desktop); it stays in the background (mouse moves elsewhere on screen never wake it, a click does not activate it; the page takes the keyboard with `desktop.focus()`); a demand-driven frame governor (no frame unless the page asks, none while occluded); input → page; a headless mode for tests and shots. `App.entitlements`: `allow-jit`, without which JavaScriptCore runs interpreter-only |
 | `apps/iconremix/targets/desktop/` | the screensaver's own host for now (a full-screen window at the screen-saver level, `--idle`, and `--record`: offline video on a virtual clock); it becomes the `saver` window kind of `hosts/desktop` |
 | `packages/lite/` | lite, a small WebGPU renderer for desktop pets: three's `MeshStandardMaterial` look, pixel for pixel, with render bundles and nothing per frame that did not change |
 | `build.mjs` | bundles the runtime and each app with esbuild into `out/<id>/`, builds the binary, assembles and ad-hoc signs `out/<Name>.app` |
@@ -191,8 +182,7 @@ The page is an ordinary three.js app with a small contract:
 
 Code: MIT ([LICENSE](LICENSE)). Assets keep their own terms: the DamagedHelmet model is CC BY 4.0
 (ctxwing) based on a **CC BY-NC 4.0** original (theblueturtle_) — non-commercial; see
-[its note](apps/helmet/assets/DamagedHelmet.LICENSE.md). The payphone mesh and texture were
-generated with Meshy for this project (`apps/hotline/tools/`). Icon Remix bundles
+[its note](apps/helmet/assets/DamagedHelmet.LICENSE.md). Icon Remix bundles
 [Rapier](https://rapier.rs) (Apache-2.0) for its physics; it ships no icons or sounds of its own:
 it reads them from the Mac it runs on, and the app icons in its screenshots belong to their owners.
 Pocketling is a port of [Pocketling](https://github.com/kevintngo/pocketling) by Kevin Ngo

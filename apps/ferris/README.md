@@ -86,7 +86,7 @@ views and clips):
   (added to the shared host for this): held past 0.16 s he is picked up, released earlier it was a
   click.
 * **Host.** `targets/desktop/src/main.rs` names the app for the shared `threert-desktop` host
-  (`../../hosts/desktop`) without its `agent` feature: a 460×320 transparent, always-on-top
+  (`../../hosts/desktop`): a 460×320 transparent, always-on-top
   window (wide enough for him to roam ±0.7 m sideways), a 60 fps cap.
 
 ## Tests and the video

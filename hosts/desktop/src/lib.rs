@@ -11,10 +11,6 @@
 //! while something moves, and the loop sleeps in `WaitUntil` otherwise — an idle pet costs no
 //! frames and no wakeups. Occlusion stops rendering entirely.
 //!
-//! With the `agent` feature, coding agents are TypeScript plugins, each in its own JavaScriptCore
-//! realm (no Node, no Bun): see `plugins`. Voice runs in a small Swift helper started on demand:
-//! see `voice`. Workspace file access for the app's panels comes with it.
-//!
 //! Usage (every example binary takes the same flags):
 //!   <app> [--resources <dir>] [--fps 30] [--size 700x500] [--dock] [--reset] [--data-dir <dir>]
 //!   <app> --headless 560x520@2 --shot out.png [--test test.js] [--frames 8] [--timeout 120]
@@ -35,15 +31,11 @@ use winit::window::{Window, WindowAttributes, WindowId, WindowLevel};
 pub mod bridge;
 #[cfg(target_os = "macos")]
 mod mac;
-#[cfg(feature = "agent")]
-mod plugins;
-#[cfg(feature = "agent")]
-mod voice;
 
 /// What an example binary tells the host about itself.
 #[derive(Debug, Clone)]
 pub struct Spec {
-    /// window title and log tag ("Hotline")
+    /// window title and log tag ("Ferris")
     pub name: &'static str,
     /// short id: `out/<id>` is the fallback resources directory, `http://<id>.local/` the page URL
     pub id: &'static str,
@@ -433,11 +425,6 @@ impl Page {
 /// One pass of the host loop: posted tasks, timers, plugin timers. Returns the page time.
 fn pump(c: Ctx) -> f64 {
     rt::drain();
-    #[cfg(feature = "agent")]
-    {
-        plugins::tick();
-        voice::pump();
-    }
     for r in rt::take_requests() {
         if let rt::AppRequest::CloseWindow = r {
             request(HostRequest::Quit);
@@ -453,10 +440,6 @@ fn pump(c: Ctx) -> f64 {
 
 fn next_wake(next_frame: f64, occluded: bool) -> f64 {
     let mut wake = WAKE_AT.with(|w| w.get());
-    #[cfg(feature = "agent")]
-    {
-        wake = wake.min(plugins::next_timer());
-    }
     if WANT_FRAME.with(|w| w.get()) && !occluded {
         wake = wake.min(next_frame);
     }
@@ -582,11 +565,6 @@ fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
     };
     if let Some(enc) = encoder {
         enc.finish(frames);
-    }
-    #[cfg(feature = "agent")]
-    {
-        plugins::shutdown();
-        voice::shutdown();
     }
     rt::reset_page();
     drop(page);
@@ -926,11 +904,6 @@ impl App {
         if let Some(page) = &self.page {
             call_page(page.ctx(), "__desktop_quit", &[]);
         }
-        #[cfg(feature = "agent")]
-        {
-            plugins::shutdown();
-            voice::shutdown();
-        }
         if let Some(path) = &self.o.stats {
             let s = serde_json::json!({ "frames": self.frames, "ttff_ms": self.ttff, "uptime_s": self.started.elapsed().as_secs_f64() });
             let _ = std::fs::write(path, s.to_string());
@@ -1116,8 +1089,6 @@ pub fn run(spec: Spec) -> ! {
         bridge::reset_data(&o);
     }
     bridge::init_paths(&o);
-    #[cfg(feature = "agent")]
-    plugins::init();
 
     let gpu = webgpu::init(&webgpu::GpuOptions {
         power_preference: wgpu::PowerPreference::LowPower,

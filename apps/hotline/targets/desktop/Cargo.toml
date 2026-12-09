@@ -1,9 +1,0 @@
-[package]
-name = "hotline"
-description = "ThreeRT Hotline: a coding agent living in a pink payphone on your desktop"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-
-[dependencies]
-threert-desktop = { workspace = true, features = ["agent"] }

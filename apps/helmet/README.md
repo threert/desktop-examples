@@ -36,8 +36,8 @@ Measured against the same `app.js` in Electron: [../../bench/README.md](../../be
   inertia, the spin, the frame governor (frames only while something moves) and the test hooks.
   `app/scene.ts` holds the scene's constants, `app/hitmask.ts` the pixel coverage for
   click-through (the helmet's 15k triangles rasterized into a 3-px grid after the pose changes).
-* **Host.** `targets/desktop/src/main.rs` names the app for the shared `threert-desktop` host (`../../hosts/desktop`)
-  without its `agent` feature: a 360×360 transparent, always-on-top window, a 60 fps cap.
+* **Host.** `targets/desktop/src/main.rs` names the app for the shared `threert-desktop` host (`../../hosts/desktop`):
+  a 360×360 transparent, always-on-top window, a 60 fps cap.
 * **Light.** The environment is three's own PMREM of `RoomEnvironment`, baked to
   `assets/studio.pmrem` by `../helmet-three/tools/bake-env.js`, plus one soft key light.
 * **Textures.** As shipped: the glTF's 2048² JPEGs with three's mip chain — pixel-identical to

@@ -18,7 +18,7 @@ let win = null;
 
 // the bridge (sync IPC, like the native host's direct calls)
 const api = {
-  info: () => ({ app: "Helmet", agent: false, version: "0.1.0-electron", home: os.homedir(), dataDir, resources: res, locale: app.getLocale(), headless: false, test: false, pid: process.pid, bench: arg("--bench"), scene: arg("--scene") }),
+  info: () => ({ app: "Helmet", version: "0.1.0-electron", home: os.homedir(), dataDir, resources: res, locale: app.getLocale(), headless: false, test: false, pid: process.pid, bench: arg("--bench"), scene: arg("--scene") }),
   readConfig: () => { try { return fs.readFileSync(path.join(dataDir, "config.json"), "utf8"); } catch { return null; } },
   writeConfig: (s) => { fs.writeFileSync(path.join(dataDir, "config.json"), s); return true; },
   readBinary: (rel) => { if (!rel || rel.includes("..") || path.isAbsolute(rel)) return null; try { return fs.readFileSync(path.join(res, rel)); } catch { return null; } },

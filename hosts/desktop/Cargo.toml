@@ -5,10 +5,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-[features]
-# coding-agent plugins (JavaScriptCore realms), the voice helper and workspace file access
-agent = []
-
 [dependencies]
 jsc = { package = "threert-jsc", path = "../../vendor/ThreeRT/runtime/crates/jsc" }
 rt = { package = "threert-rt", path = "../../vendor/ThreeRT/runtime/crates/rt" }

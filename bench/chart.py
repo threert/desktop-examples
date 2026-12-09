@@ -13,7 +13,7 @@ F = lambda size, w="Regular": ImageFont.truetype("/System/Library/Fonts/Helvetic
 
 row = {(x["scenario"], x["target"]): x for x in r["summary"]}
 scen = sorted({x["scenario"] for x in r["summary"]}, key=lambda s: ["idle", "spin", "work"].index(s) if s in ["idle", "spin", "work"] else 9)
-label = {"idle": "at rest", "spin": "spinning, 60 fps", "work": "agent working, 30 fps"}
+label = {"idle": "at rest", "spin": "spinning, 60 fps"}
 def ttff(t):
     v = sorted(x["ttffMs"] / 1000 for x in r["results"] if x["target"] == t and x["valid"] and x["ttffMs"] is not None)
     m = len(v) // 2
