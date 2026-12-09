@@ -24,17 +24,18 @@ const bin = (id) => join(app(id), "Contents", "MacOS", id);
 /** Pocketling, already hatched and a little hungry (so feeding reads), lights on */
 const hatched = () => ({ "pocketling.pet.v1": { food: 0.45, joy: 0.62, energy: 0.9, lights: true, t: Date.now(), hatched: true } });
 
-// Each take: the apps it runs (one director each), and its length (s). `rehearse` is the headless
+// Each take: the apps it runs (one director each), and about how long it runs (s; the directed
+// ones end themselves, this bounds the capture). `rehearse` is the headless
 // size for the preview; pets render their own window, Icon Remix the whole screen.
 const TAKES = {
-  "t2-drift": { seconds: 20, runs: [{ app: "iconremix", director: "drift", args: ["--idle", "1"], rehearse: "1512x982@1" }] },
-  "t3-knock": { seconds: 15, runs: [{ app: "iconremix", director: "knock", args: ["--mode", "knock"], rehearse: "1512x982@1" }] },
-  "t4-hop": { seconds: 20, runs: [{ app: "iconremix", director: "hop", args: ["--mode", "hop"], rehearse: "1512x982@1" }] },
-  "t5-pocketling": { seconds: 25, runs: [{ app: "pocketling", director: "pocketling", config: hatched, rehearse: "360x372@2" }] },
-  "t6-ferris": { seconds: 25, runs: [{ app: "ferris", director: "ferris", rehearse: "460x320@2" }] },
-  "t7-helmet": { seconds: 12, runs: [{ app: "helmet-three", director: "helmet", args: ["--size", "480x480"], rehearse: "480x480@2" }] },
+  "t2-drift": { seconds: 24, runs: [{ app: "iconremix", director: "drift", args: ["--idle", "1", "--no-capture"], rehearse: "1512x982@1" }] },
+  "t3-knock": { seconds: 36, runs: [{ app: "iconremix", director: "knock", args: ["--mode", "knock", "--no-capture"], rehearse: "1512x982@1" }] },
+  "t4-hop": { seconds: 76, runs: [{ app: "iconremix", director: "hop", args: ["--mode", "hop", "--no-capture"], rehearse: "1512x982@1" }] },
+  "t5-pocketling": { seconds: 34, runs: [{ app: "pocketling", director: "pocketling", config: hatched, rehearse: "360x372@2" }] },
+  "t6-ferris": { seconds: 28, runs: [{ app: "ferris", director: "ferris", rehearse: "460x320@2" }] },
+  "t7-helmet": { seconds: 14, runs: [{ app: "helmet-three", director: "helmet", args: ["--size", "480x480"], rehearse: "480x480@2" }] },
   "t8-together": {
-    seconds: 15,
+    seconds: 17,
     runs: [
       { app: "pocketling", director: "together", config: hatched, rehearse: "360x372@2" },
       { app: "helmet-three", director: "together", rehearse: "360x360@2" },
@@ -57,7 +58,7 @@ function director(run, take) {
 }
 
 function dataDir(run, take) {
-  const d = join("/tmp", "threert-takes", "data", `${take}-${run.app}`);
+  const d = join("/tmp", "threert-takes", "data", `${take}-${run.app}${run.electron ? "-electron" : ""}`);
   rmSync(d, { recursive: true, force: true });
   mkdirSync(d, { recursive: true });
   if (run.config) writeFileSync(join(d, "config.json"), JSON.stringify(run.config()));
@@ -77,7 +78,7 @@ async function rehearse(take) {
     const t0 = performance.now();
     const r = spawnSync(join(root, "target", "release", run.app), [
       "--headless", run.rehearse, "--record", out, "--test", director(run, take), "--data-dir", dataDir(run, take),
-      "--resources", join(root, "out", run.app), "--timeout", "900", ...(run.args ?? []).filter((a, i, all) => a !== "--idle" && all[i - 1] !== "--idle"), ...(run.app === "iconremix" ? ["--no-capture"] : []),
+      "--resources", join(root, "out", run.app), "--timeout", "900", ...(run.args ?? []).filter((a, i, all) => a !== "--idle" && all[i - 1] !== "--idle"), 
     ], { encoding: "utf8", maxBuffer: 64 << 20 });
     const log = `${r.stdout}${r.stderr}`;
     for (const l of log.split("\n")) if (/\[take\]|recorded|error|failed|panic/i.test(l)) console.log(`  ${take}/${run.app}: ${l.trim()}`);
@@ -126,7 +127,9 @@ const T9 = { size: 520, gap: 120, y: 200 };
 function launch(run, take, logDir) {
   const data = dataDir(run, take);
   const out = join(logDir, `${take}-${run.app}${run.electron ? "-electron" : ""}.log`);
+  const outStd = out.replace(/\.log$/, ".out.log");
   rmSync(out, { force: true });
+  rmSync(outStd, { force: true });
   if (run.electron) {
     const x = Math.round(1512 / 2 + T9.gap / 2);
     const child = spawn(join(root, "baselines", "electron", "node_modules", "electron", "dist", "Electron.app", "Contents", "MacOS", "Electron"),
@@ -140,7 +143,8 @@ function launch(run, take, logDir) {
     ? ["--bench", "spin", "--size", `${T9.size}x${T9.size}`, "--at", `${Math.round(1512 / 2 - T9.gap / 2 - T9.size)},${T9.y}`]
     : ["--test", director(run, take), ...(run.args ?? [])];
   // through LaunchServices, so the app is the app (its bundle id: what the capture keeps)
-  const child = spawn("open", ["-n", "-W", app(run.app), "--stdout", out, "--stderr", out, "--args", "--data-dir", data, ...a], { stdio: "ignore" });
+  // (two files: one file opened twice would have the streams overwrite each other)
+  const child = spawn("open", ["-n", "-W", app(run.app), "--stdout", outStd, "--stderr", out, "--args", "--data-dir", data, ...a], { stdio: "ignore" });
   return { child, log: out };
 }
 
@@ -208,7 +212,25 @@ async function live(take) {
 const picked = names.includes("all") ? Object.keys(TAKES) : names;
 for (const n of picked) if (!TAKES[n]) { console.error(`unknown take ${n} (have ${Object.keys(TAKES).join(", ")})`); process.exit(1); }
 if (!picked.length) { console.error(`usage: node tools/takes/run.mjs <take ...|all> --rehearse | --live [--capture]\ntakes: ${Object.keys(TAKES).join(", ")}`); process.exit(1); }
+/** --wait: until the screen is unlocked, the user away (≥ 60 s) and no other take runs (hours) */
+async function away(hours) {
+  const until = Date.now() + hours * 3600e3;
+  while (Date.now() < until) {
+    if (screenOk() && hidIdle() >= 62 && !existsSync(LOCK)) return true;
+    await sleep(10000);
+  }
+  return false;
+}
+
+const waitHours = args.includes("--wait") ? Number(opt("--wait", "6")) || 6 : 0;
 for (const take of picked) {
-  if (args.includes("--rehearse")) await rehearse(take);
-  else if (args.includes("--live")) console.log(JSON.stringify(await live(take), null, 1));
+  if (args.includes("--rehearse")) { await rehearse(take); continue; }
+  if (!args.includes("--live")) continue;
+  for (let attempt = 1; attempt <= (waitHours ? 6 : 1); attempt++) {
+    if (waitHours && !(await away(waitHours))) { console.log(JSON.stringify({ take, ok: false, why: "the user was never away long enough" })); break; }
+    const r = await live(take);
+    console.log(`${new Date().toISOString()} attempt ${attempt}: ${JSON.stringify(r, null, 1)}`);
+    if (r.ok || !waitHours) break;
+    await sleep(20000);
+  }
 }

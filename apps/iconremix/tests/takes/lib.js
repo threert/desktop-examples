@@ -3,14 +3,17 @@
 // its own event path (R.emit) instead of the hand. For a take:
 //   - its sounds are logged with their time in the take ([sfx] t volume name), not played: the Mac
 //     stays quiet and the edit can lay them in;
-//   - the window layout of the Mac (Hop's "Your desktop" stretch) is left out: no other app's
-//     windows, not even as ledges.
+//   - nothing of the screen goes in: no screen or window stills (run.mjs passes --no-capture too)
+//     and no window layout (Hop's "Your desktop" stretch): no other app's windows, not even as
+//     ledges.
 const OS = globalThis.ThreeRT.os;
 OS.playSound = (name, opts = {}) => {
   console.log(`[sfx] ${((performance.now() - take.t0) / 1000).toFixed(3)} ${(opts.volume ?? 1).toFixed(3)} ${name}`);
   return true;
 };
 OS.windows = () => [];
+OS.captureAccess = () => false;
+OS.capture = async () => null;
 
 async function remix() {
   while (!(globalThis.__iconremix && __iconremix.frames > 1)) await wait(FRAME);

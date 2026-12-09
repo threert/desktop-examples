@@ -33,6 +33,6 @@
   mark("it turns");
   await glide(at(0.9, 0.95), 700);
   await glide(at(1.15, 1.1), 500);
-  await wait(3300);
+  await wait(4600);
   await cut();
 })().catch(fail);
