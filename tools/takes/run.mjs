@@ -353,8 +353,13 @@ async function live(take) {
       const at = act && readyAt ? (act - readyAt) / 1000 + Number(m[1]) : null;
       beats.push({ app: p.run.app, t: at != null ? +at.toFixed(2) : null, since: +m[1], what: m[2] });
     }
-    // Arrive logs its own timeline ("[arrive] bounce 2 at 3.381 s (planned …)") from its start
-    for (const m of l.matchAll(/\[arrive\] (.+?) at ([\d.]+) s/g)) beats.push({ app: p.run.app, t: null, since: +m[2], what: m[1] });
+    // Arrive logs its own timeline ("[arrive] bounce 2 at 3.381 s (planned …)") from its start,
+    // and when that was ("[arrive] start (epoch <ms> ms)")
+    const start = Number(/\[arrive\] start \(epoch (\d+) ms\)/.exec(l)?.[1] ?? 0);
+    for (const m of l.matchAll(/\[arrive\] (?!plan)(.+?) at ([\d.]+) s/g)) {
+      const at = start && readyAt ? (start - readyAt) / 1000 + Number(m[2]) : null;
+      beats.push({ app: p.run.app, t: at != null ? +at.toFixed(2) : null, since: +m[2], what: m[1] });
+    }
   }
   beats.sort((a, b) => (a.t ?? a.since) - (b.t ?? b.since));
   if (capture) writeFileSync(base + ".beats.json", JSON.stringify({ take, readyAt, epoch, beats }, null, 1));
