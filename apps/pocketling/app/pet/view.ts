@@ -37,7 +37,6 @@ export class PetView {
   private readonly u1: Record<string, U>;
   private readonly u2: Record<string, U>;
   private readonly fillCol = uniform(new Color());
-  private lastKey = '';
   drawn = false;
 
   constructor() {
@@ -48,6 +47,9 @@ export class PetView {
     });
     this.target.texture.name = 'pocketling-lcd';
     this.target.texture.anisotropy = 4;
+    // four levels (480 to 60 texels) are all the LCD samples, even on a 1x display: three takes the
+    // count from `mipmaps` and generates those, three passes a picture instead of eight
+    this.target.texture.mipmaps = [0, 1, 2, 3].map((l) => ({ width: RES >> l, height: RES >> l, data: null })) as unknown as typeof this.target.texture.mipmaps;
     this.gbuf = new RenderTarget(RES, RES, {
       count: 2, type: UnsignedByteType, format: RGBAFormat,
       minFilter: NearestFilter, magFilter: NearestFilter, generateMipmaps: false, depthBuffer: false, stencilBuffer: false,
@@ -104,7 +106,7 @@ export class PetView {
   private readonly tmp = new Vector3();
   private readonly pr = { x: 0, y: 0, depth: 0 };
 
-  invalidate() { this.lastKey = ''; this.drawn = false; }
+  invalidate() { this.keyNow.length = 0; this.drawn = false; }
 
   setPose(p: Pose, props: Props, night: boolean): boolean {
     if (!allFinite(p) || !allFinite(props)) return false;
@@ -113,12 +115,26 @@ export class PetView {
     return this.changed();
   }
 
+  /** the picture changes when a uniform does (to the precision upstream's key string compared at):
+   *  compared as numbers here, without building that string every tick */
   private changed(): boolean {
-    const key = this.key();
-    if (key === this.lastKey && this.drawn) return false;
-    this.lastKey = key;
+    const k = this.keyNow;
+    let n = 0, diff = k.length === 0;
+    const put = (v: number, q: number) => {
+      const x = Math.round(v * q);
+      if (n >= k.length) { k.push(x); diff = true; } else if (k[n] !== x) { k[n] = x; diff = true; }
+      n++;
+    };
+    for (const v of this.values() as any[]) {
+      if (typeof v === 'number') put(v, 1e4);
+      else if (v && 'elements' in v) for (const e of v.elements as number[]) put(e, 1e4);
+      else if (v && 'w' in v) { put(v.x, 1e3); put(v.y, 1e3); put(v.z, 1e3); put(v.w, 1e3); }
+      else if (v && 'z' in v) { put(v.x, 1e4); put(v.y, 1e4); put(v.z, 1e4); }
+    }
+    if (!diff && this.drawn) return false;
     return true;
   }
+  private readonly keyNow: number[] = [];
 
   private load(p: Pose, props: Props, night: boolean): boolean {
     const u = this.u1, w = this.u2;
@@ -228,17 +244,6 @@ export class PetView {
       else if (v && 'x' in v) { if (![v.x, v.y, v.z, v.w ?? 0].every(ok)) return false; }
     }
     return true;
-  }
-
-  private key(): string {
-    let s = '';
-    for (const v of this.values() as any[]) {
-      if (typeof v === 'number') s += v.toFixed(4) + ',';
-      else if (v && 'elements' in v) s += (v.elements as number[]).map((e) => e.toFixed(4)).join(',') + ';';
-      else if (v && 'w' in v) s += `${v.x.toFixed(3)},${v.y.toFixed(3)},${v.z.toFixed(3)},${v.w.toFixed(3)};`;
-      else if (v && 'z' in v) s += `${v.x.toFixed(4)},${v.y.toFixed(4)},${v.z.toFixed(4)};`;
-    }
-    return s;
   }
 
   fill(renderer: WebGPURenderer, night: boolean) {

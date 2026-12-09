@@ -60,13 +60,18 @@ async function main() {
     desk.device = device;
     device.afterRender = () => desk!.render(device.renderer);
   }
-  const pet = createPetScreen(device.renderer);
+  // --full-frames: every frame a full render and no doze, as before the resting-frame work (to measure it)
+  const fullFrames = (info.args ?? []).includes('--full-frames');
+  device.fullFrames = fullFrames;
+  const pet = createPetScreen(device.renderer, { fullFrames });
   device.build(model, mats, pet);
 
   const g = globalThis as any;
   g.__desktop_hit = (x: number, y: number) => device.pick(x, y) !== null;
   g.__desktop_input = (kind: string, a: number, b: number, c: number, text?: string) => device.input(kind, a, b, c, text);
   g.__desktop_quit = () => pet.save();
+  // --stats-json: what the frames were (the host adds its own times)
+  g.__desktop_stats = () => JSON.stringify({ ...device.counts, drawn: device.drawn, dozing: pet.dozing, deep: pet.deep, frozen: pet.frozen, fullFrames });
   desktop.setFps(60);
   device.start();
   console.log(`[pocketling] ready: ${W}x${H}@${dpr}${desk ? ' on the desk' : ''}, care ${JSON.stringify({ food: +pet.debug.care.food.toFixed(2), joy: +pet.debug.care.joy.toFixed(2), energy: +pet.debug.care.energy.toFixed(2), hatched: pet.debug.care.hatched })}`);

@@ -4,7 +4,7 @@
 
 export interface Info {
   app: string; version: string; home: string; dataDir: string; resources: string; locale: string;
-  headless: boolean; test: boolean; pid: number; bench?: string | null; scene?: string | null; recording?: boolean;
+  headless: boolean; test: boolean; pid: number; bench?: string | null; scene?: string | null; recording?: boolean; args?: string[];
 }
 
 export interface Desktop {

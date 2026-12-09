@@ -40,7 +40,9 @@
   check("hatched", !pet.debug.brain.egg && pet.debug.care.hatched);
   await shot("03-hatched");
 
-  // feed
+  // feed (once it is free: upstream's creature ignores keys during a non-interruptible act, like hatching)
+  const free = async (ms = 6000) => { const b = pet.debug.brain; for (let t = 0; t < ms && b.act && !b.act.soft; t += 50) await wait(50); };
+  await free();
   const food0 = pet.debug.care.food;
   await click(key("a"));
   await wait(900);
@@ -50,6 +52,7 @@
   check("feeding adds food", pet.debug.care.food > food0 + 0.1);
 
   // the ball
+  await free();
   await click(key("b"));
   await wait(1200);
   await shot("06-ball");

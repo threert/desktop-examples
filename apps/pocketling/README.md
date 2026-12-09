@@ -59,15 +59,41 @@ TypeScript with storage and input mapped to the desktop.
   pet: dragging the body moves it, Option-drag / right-drag / a two-finger swipe turn it. The host
   reports key presses but not releases, so a keyboard press springs back after a tap's length.
 - **Frames.** Upstream redraws 60 times a second for its idle sway; here a frame is drawn only when
-  something changed (the creature's 12-a-second picture, a key, a turn, the chain); the sway rides
-  along with those frames. While the toy rests the last bloom is reused (only the creature's
-  picture changed, and it never reaches the bloom threshold). It does not step its quality down by
+  something changed (the creature's 12-a-second picture, a key, a turn, the chain), and a pet nobody
+  touches costs next to nothing (see [At rest](#at-rest)). It does not step its quality down by
   itself (a Mac has the headroom).
 - **Sound.** The rubber keys tick as upstream's do: its Web Audio code (`app/device/sound.ts`) runs
   unchanged on the runtime's AudioContext, which the desktop host provides to every app. Headless runs
   (tests, recordings) are silent.
 - Rendering is three's WebGPU physical model, which differs slightly from WebGL's (multi-scatter
   energy, clear coat layering); the materials' own code is the same.
+
+## At rest
+
+A desktop pet spends nearly all its life with nobody looking, so a resting Pocketling is built to
+cost next to nothing while it keeps its look:
+
+- **The toy is not re-rendered for the creature.** Once nothing moves (no key, no turn, the chain
+  still, the sway faded out), the lit toy is rendered twice, with the screen dark and with it white,
+  and every later picture of the creature is put on it in the final pass alone: the pixel is
+  `dark + E·(white − dark)`, `E` the light the LCD gives there (its stripes, backlight and viewing
+  angle, the same code as its material). The lens over the screen and the multisample resolve are
+  linear in that light, so this is the frame a full render gives (`tests/rest.js` compares the two:
+  0.03/255 apart on average, a few glints on the chain a few levels apart). Anything that moves
+  returns to full renders; the next still frame bakes again.
+- **It dozes.** After 20 s without a touch the sway fades out and the creature's brain still runs
+  all its 12 frames a second (it walks, blinks and looks about as upstream decides), but the screen is
+  redrawn, and the host woken, only on the frames that matter: every 4th while it only breathes,
+  every 2nd while it moves or its eyes travel, each of a blink's three frames. Any touch (a click, a
+  key, the pointer over it) brings back the full 12 and the sway.
+- **Asleep, it stops.** With the light off, once it has settled, it holds a picture between two
+  sleep bubbles and draws nothing at all until the next touch; the time counts as time away does.
+
+RESTNUMBERS
+
+`node apps/pocketling/tools/rest.mjs [--light off] [--full-frames]` measures it: a hatched pet
+left alone, headless, the process's CPU between 45 s and 75 s. `--full-frames` (also a flag of the
+app) turns the resting work off, for comparison.
 
 ## Build, run, test
 
@@ -79,6 +105,8 @@ target/release/pocketling --headless 360x372@2 --resources out/pocketling --data
 
 `tests/shots.js` hatches the egg, feeds, throws the ball, turns the light off and on, rubs the
 screen, turns the toy round and checks the click-through map, with shots in `/tmp/pocketling-shots/`.
+`tests/rest.js` checks the resting pet (needs a hatched pet in its data dir, see its header): the
+doze, the one-pass frames against a full render, the freeze with the light off, the thaw.
 
 ### The video
 
