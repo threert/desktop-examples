@@ -91,13 +91,15 @@ const TAKES = {
 const V2 = ["a1-arrive", "p1-pets", "p2-rest", "i1-drift", "i2-blast", "s1-saver"];
 
 const runKey = (run) => `${run.app}${run.electron ? "-electron" : ""}`;
-const directorSrc = (run) => join(rootOf(run.app), "apps", run.app, "tests", "takes", `${run.director}.js`);
+/** the app's checkout's own director first (an app taken --from another branch may bring its own),
+ *  else this checkout's */
+const directorSrc = (run) => [rootOf(run.app), root].map((r) => join(r, "apps", run.app, "tests", "takes", `${run.director}.js`)).find(existsSync) ?? join(root, "apps", run.app, "tests", "takes", `${run.director}.js`);
 
 function director(run, take, extra = {}) {
   const file = join("/tmp", "threert-takes", `${take}-${run.app}-${run.director}.js`);
   mkdirSync(join("/tmp", "threert-takes"), { recursive: true });
   // the hand, the app's own take helpers (if it has them), the director
-  const lib = join(rootOf(run.app), "apps", run.app, "tests", "takes", "lib.js");
+  const lib = join(directorSrc(run), "..", "lib.js");
   const parts = [join(root, "tools", "takes", "hand.js"), ...(existsSync(lib) ? [lib] : []), directorSrc(run)].map((f) => readFileSync(f, "utf8"));
   const pre = Object.entries({ __take_name: take, ...extra }).map(([k, v]) => `globalThis.${k} = ${JSON.stringify(v)};`).join("\n");
   writeFileSync(file, `${pre}\n${parts.join("\n")}`);
