@@ -18,7 +18,7 @@ export interface DesktopPetScreen extends PetScreen {
   /** save now (quitting) */
   save(): void;
   /** tests: the care stats and the creature's state */
-  readonly debug: { care: Care; brain: Brain };
+  readonly debug: { care: Care; brain: Brain; view: PetView };
   /** someone touched the pet (a click, a key, the pointer over it): full frame rate again */
   attention(): void;
   /** nobody has touched it for a while: its picture follows it at fewer frames (see nextFrameMs) */
@@ -123,7 +123,7 @@ export const createPetScreen = (renderer: WebGPURenderer, opts: PetOptions = {})
       dirty = true;
     },
     save,
-    debug: { care, brain },
+    debug: { care, brain, view },
     attention() { lastTouch = clock(); thaw(); },
     get dozing() { return dozing(); },
     get deep() { return deep(); },

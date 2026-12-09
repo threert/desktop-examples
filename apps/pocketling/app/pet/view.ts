@@ -14,6 +14,7 @@ import { wgsl, code } from '../device/tsl';
 import { AUX_ENTRY, COMPOSITE, MARCH, MARCH_ENTRY } from './shaders';
 import { CAM, groundY, PALETTE, PEBBLE_C, project, RES, srgbToLinear } from './world';
 import { neutralPose, neutralProps } from './pose';
+import { COMP_FIELDS, MARCH_FIELDS, RawPasses } from './raw';
 import type { Pose, Props, ShellPiece } from './pose';
 
 export function allFinite(o: unknown): boolean {
@@ -255,7 +256,37 @@ export class PetView {
     });
   }
 
+  /** the creature's passes as plain WebGPU (raw.ts), once three has made the picture's texture;
+   *  null: three's node-material passes below (also the fallback if the raw ones cannot start) */
+  private raw: RawPasses | null = null;
+  private rawTried = false;
+  /** --three-passes (tests): the node-material passes, to compare with */
+  threePasses = false;
+
+  private pack(out: Float32Array, fields: readonly string[], u: Record<string, U>) {
+    let o = 0;
+    for (const f of fields) {
+      const name = f.split(':')[0];
+      const v = u['u' + name[0].toUpperCase() + name.slice(1)].value as any;
+      if (typeof v === 'number') { out[o] = v; out[o + 1] = out[o + 2] = out[o + 3] = 0; o += 4; }
+      else if (v.isMatrix4) { out.set(v.elements, o); o += 16; }
+      else if (v.isMatrix3) { const e = v.elements; for (let c = 0; c < 3; c++) { out[o] = e[c * 3]; out[o + 1] = e[c * 3 + 1]; out[o + 2] = e[c * 3 + 2]; out[o + 3] = 0; o += 4; } }
+      else { out[o] = v.x; out[o + 1] = v.y; out[o + 2] = v.z; out[o + 3] = v.w ?? 0; o += 4; }
+    }
+  }
+
   draw(renderer: WebGPURenderer) {
+    if (!this.rawTried && !this.threePasses) {
+      this.rawTried = true;
+      try { this.raw = new RawPasses(renderer, this.target); } catch (e) { console.warn(`pocketling: three's passes for the creature (${(e as Error).message})`); }
+    }
+    if (this.raw && !this.threePasses) {
+      this.pack(this.raw.marchData, MARCH_FIELDS, this.u1);
+      this.pack(this.raw.compData, COMP_FIELDS, this.u2);
+      this.raw.draw();
+      this.drawn = true;
+      return;
+    }
     this.pass(renderer, () => {
       renderer.setRenderTarget(this.gbuf);
       this.q1.render(renderer);
@@ -278,6 +309,7 @@ export class PetView {
   }
 
   dispose() {
+    this.raw?.dispose();
     this.target.dispose();
     this.gbuf.dispose();
     this.march.dispose();
