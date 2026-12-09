@@ -35,7 +35,6 @@ const TAKES = {
   "t1-saver": { seconds: 38, runs: [{ app: "lamella", scene: true, args: ["--scene", "launch"] }] },
   "t2-drift": { seconds: 24, runs: [{ app: "iconremix", director: "drift", args: ["--idle", "1", "--no-capture"], rehearse: "1512x982@1" }] },
   "t3-knock": { seconds: 36, runs: [{ app: "iconremix", director: "knock", args: ["--mode", "knock", "--no-capture"], rehearse: "1512x982@1" }] },
-  "t4-hop": { seconds: 76, runs: [{ app: "iconremix", director: "hop", args: ["--mode", "hop", "--no-capture"], rehearse: "1512x982@1" }] },
   "t5-pocketling": { seconds: 34, runs: [{ app: "pocketling", director: "pocketling", config: hatched, rehearse: "360x372@2" }] },
   // Ferris small, in the bottom-right corner just above the Dock
   "t6-ferris": { seconds: 27, runs: [{ app: "ferris", director: "ferris", args: ["--size", "240x228"], rehearse: "240x228@2" }] },
@@ -59,6 +58,9 @@ const TAKES = {
       { app: "pocketling", config: hatched, after: { run: 0, log: /\[arrive\] cue pet (\d+) (\d+) (\d+) (\d+)/ }, args: (m) => ["--at", `${m[1]},${m[2]}`, "--size", `${m[3]}x${m[4]}`] },
     ],
   },
+  // the heap and the blast (MV v2 bars 11–14), seeded: the rehearsal and the live take are the same
+  // run; the director logs the blast's time ("[take] <s> s BLAST")
+  "i2-blast": { seconds: 20, runs: [{ app: "iconremix", director: "blast", args: ["--mode", "blast", "--seed", "7", "--idle", "1", "--no-capture"], rehearse: "1512x982@1" }] },
   // the same three.js app.js, natively and in Electron, side by side, spinning (bench mode: no input)
   "t9-electron": { seconds: 10, extra: "com.github.Electron*", plain: true, runs: [{ app: "helmet-three", native: true }, { app: "helmet-three", electron: true }] },
 };

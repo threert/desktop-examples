@@ -6,8 +6,9 @@
 //   Drift            drag an icon to throw it, click empty space for a ripple          (D)
 //   Knock 'em down   your Dock as a fairground can stack: click to throw              (K)
 //   Hop              a platformer whose ground is your apps, you are the pointer      (H, or any arrow key)
+//   Blast            every icon poured into one heap, then blown up: click or space    (B)
 //   esc              back to Drift; from Drift, leave the screensaver
-// A minute without input and it settles back into Drift.
+// A minute without input and a game settles back into Drift (Blast, a show of its own, keeps going).
 //
 // Everything it shows comes from the OS through ThreeRT.os: the app list and icons, the Dock
 // order, which apps run, the desktop picture (backdrop and reflections), the accent colour, the
@@ -21,6 +22,7 @@ import { Stage, type Mode, type ModeName, type Pose } from "./stage.ts";
 import { Drift } from "./drift.ts";
 import { Knock } from "./knock.ts";
 import { Hop } from "./hop.ts";
+import { Blast } from "./blast.ts";
 
 const info = desktop.info();
 const now = () => performance.now();
@@ -84,13 +86,16 @@ async function main() {
   console.log(`[iconremix] ${assets.apps.length} apps, atlas ${assets.atlas ? `${assets.atlas.image.width}x${assets.atlas.image.height}` : "none"}, ` +
     `providers [${[...os.providers].join(" ")}], timings ${JSON.stringify(Object.fromEntries(Object.entries(assets.timings).map(([k, v]) => [k, Math.round(v)])))} physics ${tPhysics.toFixed(0)}ms`);
 
-  const modes: Record<ModeName, Mode> = { drift: new Drift(stage), knock: new Knock(stage), hop: new Hop(stage) };
+  const blast = new Blast(stage);
+  // --seed: the same run every time (recordings, takes); else a new one per launch
+  blast.seed = info.seed ?? ((Date.now() % 100000) + 1);
+  const modes: Record<ModeName, Mode> = { drift: new Drift(stage), knock: new Knock(stage), hop: new Hop(stage), blast };
   let mode: Mode = modes.drift;
 
   // ---- the overlay
   const accent = assets.accent;
   const bar = hud.add((g, p, st: { mode: ModeName }) => {
-    const chips: [string, string, string][] = [["drift", T("Drift"), "D"], ["knock", T("Knock 'em down"), "K"], ["hop", T("Hop"), "H"], ["leave", T("Leave"), "esc"]];
+    const chips: [string, string, string][] = [["drift", T("Drift"), "D"], ["blast", T("Blast"), "B"], ["knock", T("Knock 'em down"), "K"], ["hop", T("Hop"), "H"], ["leave", T("Leave"), "esc"]];
     rrect(g, 0.5, 0.5, p.w - 1, p.h - 1, 22, "rgba(16,18,24,0.72)", "rgba(255,255,255,0.12)");
     let x = 12;
     for (const [id, label, key] of chips) {
@@ -108,7 +113,8 @@ async function main() {
       p.chips.push({ id, x, y: 9, w, h: 30 });
       x += w + 8;
     }
-    const hint = st.mode === "drift" ? T("drag icons · click to ripple") : st.mode === "knock" ? T("click to throw") : T("arrows / space");
+    const hint = st.mode === "drift" ? T("drag icons · click to ripple") : st.mode === "knock" ? T("click to throw")
+      : st.mode === "blast" ? T("click or space to blast · poke the heap") : T("arrows / space");
     g.font = `500 12px ${FONT}`;
     g.fillStyle = "rgba(255,255,255,0.6)"; g.textAlign = "center";
     g.fillText(hint, p.w / 2, 50);
@@ -164,7 +170,7 @@ async function main() {
     g.stroke();
   });
   function layoutHud() {
-    bar.draw(500, 62, { mode: mode.name });
+    bar.draw(590, 62, { mode: mode.name });
     bar.place(W / 2, H - 34, 0.5, 1);
     status.place(W / 2, 22, 0.5, 0);
     banner.place(W / 2, Math.max(90, H * 0.11), 0.5, 0.5);
@@ -209,8 +215,9 @@ async function main() {
       lastMouse = now();
       setCursor(true);
       // Drift: any move brings the bar; in a game only the pointer at the bottom does (like an
-      // auto-hiding Dock), so aiming never covers the play
-      if (mode.name === "drift" || e.y > H - 130) wantBar();
+      // auto-hiding Dock), so aiming never covers the play; Blast's heap sits at the bottom, so
+      // only the very edge does there
+      if (mode.name === "drift" || e.y > H - (mode.name === "blast" ? 24 : 130)) wantBar();
     } else if (e.kind === "leave") stage.pointer.in = false;
     if (e.kind === "down" && e.button === 0) {
       clickAt = now();
@@ -227,14 +234,16 @@ async function main() {
       if (mode.name !== "hop") {
         if (k === "d") { switchTo("drift"); return; }
         if (k === "k") { switchTo("knock"); return; }
+        if (k === "b") { switchTo("blast"); return; }
         if (k === "h" || e.key.startsWith("Arrow") || (e.key === " " && mode.name === "drift")) {
           switchTo("hop");
           if (e.key.startsWith("Arrow") || e.key === " ") mode.input(e);
           return;
         }
-      } else if (k === "k") { switchTo("knock"); return; }
-      // an unbound key shows what the keys do; keys while playing Hop do not cover the game
-      if (mode.name !== "hop") wantBar();
+      } else if (k === "k" || k === "b") { switchTo(k === "k" ? "knock" : "blast"); return; }
+      // an unbound key shows what the keys do; keys while playing Hop (or Blast's space) do not
+      // cover the game
+      if (mode.name !== "hop" && !(mode.name === "blast" && e.key === " ")) wantBar();
     }
     mode.input(e);
   });
@@ -260,7 +269,8 @@ async function main() {
       assets.desktop.image = still;
       assets.desktop.needsUpdate = true;
     }
-    if (mode.name === "drift") { mode.exit(); mode.enter(new Map()); } else switchTo("drift");
+    // the shows (Drift, Blast) start over with their opening; a game goes back to Drift
+    if (mode.name === "drift" || mode.name === "blast") { mode.exit(); mode.enter(new Map()); } else switchTo("drift");
     hidden = false;
     desktop.show(true);
     lastInput = now();
@@ -284,12 +294,14 @@ async function main() {
     const dt = Math.min(0.05, Math.max(0.001, (t - lastT) / 1000));
     lastT = t;
     const idle = (t - lastInput) / 1000;
-    if (mode.name !== "drift" && idle > IDLE_BACK_TO_DRIFT) switchTo("drift");
+    if (mode.name !== "drift" && mode.name !== "blast" && idle > IDLE_BACK_TO_DRIFT) switchTo("drift");
     if ((t - barAt) / 1000 > BAR_HIDE) bar.show(false, 2);
     if ((t - lastMouse) / 1000 > CURSOR_HIDE && !stage.pointer.down) setCursor(false);
-    // fps: the resting screensaver runs slow; play runs smooth
+    // fps: the resting screensaver runs slow; play runs smooth; Blast asks for the display's rate
+    // while anything moves and drops to 30 when it all rests
     const playing = mode.name !== "drift" || (t - lastInput) / 1000 < 3;
-    setFps(playing ? 60 : mode.fps);
+    if (mode.name === "blast") setFps(Math.max(mode.fps, (t - lastInput) / 1000 < 3 ? 60 : 0));
+    else setFps(playing ? 60 : mode.fps);
 
     const tStep = now();
     mode.step(dt, (t - startT) / 1000);

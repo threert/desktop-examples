@@ -9,6 +9,8 @@ export interface Info {
   mode: string | null;
   /** start hidden and show after this many idle seconds (a real screensaver) */
   idle: number | null;
+  /** --seed: Blast's random choices replay exactly (null: a new seed every launch) */
+  seed?: number | null;
   /** keep the user's screen out of the app: no screen or window stills (recordings) */
   noCapture?: boolean;
   /** rendering offline into a video (--record) */

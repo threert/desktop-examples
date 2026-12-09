@@ -11,8 +11,8 @@
 //! (`setFps`): the resting screensaver runs slow, a game runs at the display's rate.
 //!
 //! Usage:
-//!   iconremix [--resources <dir>] [--window [1280x800]] [--mode drift|knock|hop] [--idle <s>]
-//!             [--fps 60] [--data-dir <dir>] [--reset]
+//!   iconremix [--resources <dir>] [--window [1280x800]] [--mode drift|knock|hop|blast] [--idle <s>]
+//!             [--fps 60] [--seed <n>] [--data-dir <dir>] [--reset]
 //!   iconremix --headless 1280x800@2 [--shot out.png | --test test.js] [--frames 8] [--timeout 120]
 //!   iconremix --headless 1280x800@1.5 --test director.js --record out.mp4 [--record-fps 60] [--no-capture]
 //!
@@ -88,6 +88,8 @@ struct Opts {
     window: Option<(f64, f64)>,
     mode: Option<String>,
     idle: Option<f64>,
+    /// --seed: the page's random choices replay exactly (Blast)
+    seed: Option<u32>,
     reset: bool,
     headless: Option<(u32, u32, f64)>,
     shot: Option<String>,
@@ -127,6 +129,7 @@ fn parse_opts() -> Opts {
         window,
         mode: get("--mode"),
         idle: get("--idle").and_then(|s| s.parse().ok()),
+        seed: get("--seed").and_then(|s| s.parse().ok()),
         reset: has("--reset"),
         headless,
         shot: get("--shot"),
@@ -254,6 +257,7 @@ fn install_desktop(c: Ctx, native: Value, o: &Opts) {
         "window": if o.headless.is_some() { "headless" } else if o.window.is_some() { "window" } else { "saver" },
         "mode": o.mode,
         "idle": o.idle,
+        "seed": o.seed,
         "noCapture": o.no_capture,
         "recording": o.record.is_some(),
     })
