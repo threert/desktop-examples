@@ -5,12 +5,18 @@
   "kind": "pet",
   "renderer": "webgpu",
   "engine": "three",
-  "summary": "Ferris the crab, the Rust mascot, as a skinned and animated desk pet.",
+  "summary": "Ferris the crab, the Rust mascot, as a skinned and animated desk pet on a gear stand.",
+  "author": "RayMarch (3D model, https://github.com/RayMarch/ferris3d); Karen Rustad Tölva (Ferris the Rustacean, https://rustacean.net)",
+  "credit": "3D model: ferris3d by RayMarch (https://github.com/RayMarch/ferris3d), CC0 1.0. Ferris the Rustacean by Karen Rustad Tölva (https://rustacean.net), CC0 1.0.",
+  "license": "CC0 1.0 (apps/ferris/assets/ferris3d.LICENSE) for the model; the app's code MIT",
   "targets": {
     "desktop": {
       "platforms": ["macos"],
       "window": "pet",
-      "bundleId": "dev.threert.ferris"
+      "bundleId": "dev.threert.ferris",
+      "plist": {
+        "NSHumanReadableCopyright": "Ferris the Rustacean by Karen Rustad Tölva (CC0 1.0); 3D model ferris3d by RayMarch (CC0 1.0). ThreeRT Ferris by Meshy LLC, MIT."
+      }
     }
   },
   "formFactors": ["desktop"]

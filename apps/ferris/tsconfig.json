@@ -10,10 +10,5 @@
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "types": ["@webgpu/types"]
   },
-  "include": [
-    "./app/**/*.ts",
-    "../helmet/app/desktop.ts",
-    "../helmet/app/hitmask.ts",
-    "../helmet/app/scene.ts"
-  ]
+  "include": ["./app/**/*.ts", "../helmet/app/desktop.ts"]
 }

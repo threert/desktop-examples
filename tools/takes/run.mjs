@@ -37,14 +37,15 @@ const TAKES = {
   "t3-knock": { seconds: 36, runs: [{ app: "iconremix", director: "knock", args: ["--mode", "knock", "--no-capture"], rehearse: "1512x982@1" }] },
   "t4-hop": { seconds: 76, runs: [{ app: "iconremix", director: "hop", args: ["--mode", "hop", "--no-capture"], rehearse: "1512x982@1" }] },
   "t5-pocketling": { seconds: 34, runs: [{ app: "pocketling", director: "pocketling", config: hatched, rehearse: "360x372@2" }] },
-  "t6-ferris": { seconds: 28, runs: [{ app: "ferris", director: "ferris", rehearse: "460x320@2" }] },
+  // Ferris small, in the bottom-right corner just above the Dock
+  "t6-ferris": { seconds: 27, runs: [{ app: "ferris", director: "ferris", args: ["--size", "240x228"], rehearse: "240x228@2" }] },
   "t7-helmet": { seconds: 14, runs: [{ app: "helmet-three", director: "helmet", args: ["--size", "480x480"], rehearse: "480x480@2" }] },
   "t8-together": {
     seconds: 17,
     runs: [
       { app: "pocketling", director: "together", config: hatched, rehearse: "360x372@2" },
       { app: "helmet-three", director: "together", rehearse: "360x360@2" },
-      { app: "ferris", director: "together", rehearse: "460x320@2" },
+      { app: "ferris", director: "together", rehearse: "380x360@2" },
     ],
   },
   // the launch film's opening: Arrive's light (its own --scene launch, ~6.3 s with its 1 s wait) and,

@@ -11,7 +11,7 @@ consoles and handhelds, and for both of its kinds of rendering: raster on WebGPU
 |---|---|---|---|---|
 | [Helmet](apps/helmet/README.md) | desk pet | webgpu · lite | desktop (macOS) · Electron baseline | the DamagedHelmet as a PBR desk toy |
 | [Helmet (three.js)](apps/helmet-three/README.md) | desk pet | webgpu · three.js | desktop (macOS) · Electron baseline | the same pet on three.js: lite's pixel reference |
-| [Ferris](apps/ferris/README.md) | desk pet | webgpu · three.js | desktop (macOS) | the Rust crab, rigged, skinned and animated |
+| [Ferris](apps/ferris/README.md) | desk pet | webgpu · three.js | desktop (macOS) | the Rust crab on a gear stand, skinned and animated (RayMarch's [ferris3d](https://github.com/RayMarch/ferris3d), CC0) |
 | [Icon Remix](apps/iconremix/README.md) | screensaver | webgpu · three.js | desktop (macOS) | an interactive screensaver made of the apps on your Mac |
 | [Pocketling](apps/pocketling/README.md) | desk pet | webgpu · three.js | desktop (macOS) | Kevin Ngo's keychain toy with a little monster on its screen ([upstream](https://github.com/kevintngo/pocketling), MIT) |
 | [Lamella](apps/lamella/README.md) | screensaver | webgpu · three.js | desktop (macOS) | a soap film across your screen: thin-film interference on a live fluid, 120 Hz |
@@ -21,8 +21,8 @@ consoles and handhelds, and for both of its kinds of rendering: raster on WebGPU
 
 | [Helmet](apps/helmet/README.md) | [Pocketling](apps/pocketling/README.md) | [Ferris](apps/ferris/README.md) |
 |---|---|---|
-| ![Helmet: the DamagedHelmet over a display stand](docs/helmet.jpg) | ![Pocketling: a teal keychain toy, its little red monster blushing on the screen](docs/pocketling.jpg) | ![Ferris: waving, dancing and asleep](docs/ferris.jpg) |
-| The classic glTF DamagedHelmet as a PBR desk toy: base colour, metal/roughness, normal, occlusion and emissive maps under image-based light. Turn it, spin it, it watches your cursor. Drawn by [lite](packages/lite/README.md), a small renderer that matches three.js pixel for pixel ([helmet-three](apps/helmet-three/README.md) is the same pet on three.js, the reference); `--scene astc` trades that for ASTC textures: 75 MB at rest, first frame in 60 ms. | Kevin Ngo's [Pocketling](https://github.com/kevintngo/pocketling), ported: a glossy keychain toy with a cel-shaded little monster on its LCD. Feed it, throw it a ball, put it to bed, rub the screen; it gets hungry and tired in real time and remembers. Drag it around the desktop and its ball chain swings. | Rust's mascot as a rigged 3D crab: 25 bones, explicit skin weights and 11 animation clips made by a Blender script, played by three.js's `AnimationMixer` with procedural gaze, blinks and turns on top. He waves hello, follows your pointer with his eyes, snaps the claw you click, dances on a double-click, paddles his legs when you pick him up, scuttles sideways along his patch of desk and falls asleep when left alone. |
+| ![Helmet: the DamagedHelmet over a display stand](docs/helmet.jpg) | ![Pocketling: a teal keychain toy, its little red monster blushing on the screen](docs/pocketling.jpg) | ![Ferris: the orange crab waving a claw, on a dark gear stand](docs/ferris.jpg) |
+| The classic glTF DamagedHelmet as a PBR desk toy: base colour, metal/roughness, normal, occlusion and emissive maps under image-based light. Turn it, spin it, it watches your cursor. Drawn by [lite](packages/lite/README.md), a small renderer that matches three.js pixel for pixel ([helmet-three](apps/helmet-three/README.md) is the same pet on three.js, the reference); `--scene astc` trades that for ASTC textures: 75 MB at rest, first frame in 60 ms. | Kevin Ngo's [Pocketling](https://github.com/kevintngo/pocketling), ported: a glossy keychain toy with a cel-shaded little monster on its LCD. Feed it, throw it a ball, put it to bed, rub the screen; it gets hungry and tired in real time and remembers. Drag it around the desktop and its ball chain swings. | Rust's mascot as a skinned 3D crab on a gear stand: RayMarch's CC0 [ferris3d](https://github.com/RayMarch/ferris3d), with six clips baked from its own IK rig onto 19 bones by a Blender script and played by three.js's `AnimationMixer`, a gaze layered on top. He turns to follow your pointer, waves, snaps his claws and hops for joy when you click him, scuttles on a double-click, spins when you flick him (and scuttles back round to face you), and dozes off when left alone. Drag his stand to move him. |
 
 ### Screensavers
 
@@ -204,4 +204,6 @@ it reads them from the Mac it runs on, and the app icons in its screenshots belo
 Pocketling is a port of [Pocketling](https://github.com/kevintngo/pocketling) by Kevin Ngo
 ([@kevin_t_ngo](https://x.com/kevin_t_ngo)), MIT ([its licence](apps/pocketling/LICENSE)), model included.
 Ferris the Rustacean is by Karen Rustad Tölva, who waived all rights to it
-([CC0 1.0](https://rustacean.net)); his 3D model is built by `apps/ferris/tools/make-ferris.py`.
+([CC0 1.0](https://rustacean.net)); his 3D model is [ferris3d](https://github.com/RayMarch/ferris3d)
+by RayMarch, also CC0 1.0 ([its licence](apps/ferris/assets/ferris3d.LICENSE)), animated for the app
+by `apps/ferris/tools/export_ferris3d.py`.
