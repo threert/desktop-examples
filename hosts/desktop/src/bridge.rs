@@ -184,6 +184,7 @@ pub fn install(c: Ctx, native: Value, o: &Opts) {
         "pid": std::process::id(),
         "bench": o.bench,
         "scene": o.scene,
+        "recording": o.record.is_some(),
         "agent": cfg!(feature = "agent"),
     });
     let info = info.to_string();
@@ -329,6 +330,11 @@ pub fn install(c: Ctx, native: Value, o: &Opts) {
     }));
     def("quit", c.function(|c, _, _| {
         request(HostRequest::Quit);
+        Ok(c.undefined())
+    }));
+    // --record (headless): write the frames from now on (true) or stop writing (false)
+    def("record", c.function(|c, _, a| {
+        crate::set_recording(a.first().is_none_or(|v| v.to_bool(c)));
         Ok(c.undefined())
     }));
 

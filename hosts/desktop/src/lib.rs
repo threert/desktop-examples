@@ -75,6 +75,19 @@ thread_local! {
     static RNG: Cell<u64> = const { Cell::new(0x9e37_79b9_7f4a_7c15) };
     /// the page's context (set once the page exists)
     static PAGE: Cell<Option<Ctx>> = const { Cell::new(None) };
+    /** --record: the page's clock (ms), advanced by the host instead of by the wall clock */
+    static VCLOCK: Cell<Option<f64>> = const { Cell::new(None) };
+    static RECORDING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Page time: the virtual clock while recording (--record), else the real one.
+pub fn clock() -> f64 {
+    VCLOCK.with(|v| v.get()).unwrap_or_else(rt::page_now)
+}
+
+/// --record: write the frames the page draws from now on (true), or stop writing (false).
+pub fn set_recording(on: bool) {
+    RECORDING.with(|r| r.set(on));
 }
 
 pub fn page() -> Option<Ctx> {
@@ -129,6 +142,9 @@ pub struct Opts {
     pub data_dir: Option<PathBuf>,
     pub bench: Option<String>,
     pub scene: Option<String>,
+    /** --record <out.mp4>: render offline on a virtual clock and pipe frames to ffmpeg (headless) */
+    pub record: Option<String>,
+    pub record_fps: f64,
 }
 
 fn parse_opts(spec: &Spec) -> Opts {
@@ -167,6 +183,8 @@ fn parse_opts(spec: &Spec) -> Opts {
         data_dir: get("--data-dir").map(PathBuf::from),
         bench: get("--bench"),
         scene: get("--scene"),
+        record: get("--record"),
+        record_fps: get("--record-fps").and_then(|s| s.parse().ok()).unwrap_or(60.0),
     }
 }
 
@@ -174,7 +192,7 @@ static TOOLS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 
 fn install_sys(c: Ctx, sys: Value) {
     let def = |name: &str, f: Value| sys.set(c, name, f);
-    def("now", c.function(|c, _, _| Ok(c.num(rt::page_now()))));
+    def("now", c.function(|c, _, _| Ok(c.num(clock()))));
     def("wakeAt", c.function(|c, _, a| {
         let t = a.first().map(|v| v.to_num(c)).unwrap_or(f64::INFINITY);
         WAKE_AT.with(|w| w.set(if t.is_nan() { f64::INFINITY } else { t }));
@@ -384,7 +402,7 @@ fn pump(c: Ctx) -> f64 {
             request(HostRequest::Quit);
         }
     }
-    let now = rt::page_now();
+    let now = clock();
     if WAKE_AT.with(|w| w.get()) <= now + 0.5 {
         WAKE_AT.with(|w| w.set(f64::INFINITY));
         call_rt(c, "timers", now);
@@ -409,6 +427,9 @@ fn next_wake(next_frame: f64, occluded: bool) -> f64 {
 fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
     let (pw, ph) = ((w as f64 * dpr).round() as u32, (h as f64 * dpr).round() as u32);
     let off = webgpu::Offscreen::new(pw, ph, wgpu::TextureFormat::Bgra8Unorm);
+    if o.record.is_some() {
+        VCLOCK.with(|v| v.set(Some(0.0)));
+    }
     let page = match Page::boot(&o, w as f64, h as f64, dpr, Some(off.texture())) {
         Ok(p) => p,
         Err(e) => {
@@ -421,6 +442,9 @@ fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
     let mut frames = 0u32;
     let frame_ms = 1000.0 / o.fps.max(1.0);
     let mut next_frame = 0.0;
+    let mut last_opaque = true;
+    let mut encoder: Option<Encoder> = None;
+    let step = 1000.0 / o.record_fps.max(1.0);
     let code = loop {
         if let Some(code) = EXIT.with(|e| e.get()) {
             break code;
@@ -436,6 +460,37 @@ fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
             }
         }
 
+        if let Some(path) = &o.record {
+            // offline: one frame per step of the virtual clock, as fast as the GPU and the encoder go
+            if WANT_FRAME.with(|f| f.get()) {
+                WANT_FRAME.with(|f| f.set(false));
+                webgpu::set_window_target(off.texture(), w as f64, h as f64);
+                call_rt(c, "frame", now);
+                let fr = webgpu::end_window_frame();
+                webgpu::wait_idle();
+                if fr.drew {
+                    frames += 1;
+                    last_opaque = fr.opaque;
+                    if RECORDING.with(|r| r.get()) {
+                        encoder.get_or_insert_with(|| Encoder::start(path, pw, ph, o.record_fps)).frame(off.texture());
+                    }
+                    if let Some(p) = SHOT.with(|s| s.borrow_mut().take()) {
+                        write_shot(off.texture(), &p, fr.opaque);
+                    }
+                }
+                VCLOCK.with(|v| v.set(Some(now + step)));
+                continue;
+            }
+            // nothing to draw: jump to the next timer, or wait (really) for native work to answer
+            let wake = WAKE_AT.with(|w| w.get());
+            if wake.is_finite() {
+                VCLOCK.with(|v| v.set(Some(wake.max(now))));
+            } else {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            webgpu::poll();
+            continue;
+        }
         if WANT_FRAME.with(|f| f.get()) && now >= next_frame {
             WANT_FRAME.with(|f| f.set(false));
             next_frame = (next_frame + frame_ms).max(now);
@@ -444,6 +499,7 @@ fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
             let fr = webgpu::end_window_frame();
             if fr.drew {
                 frames += 1;
+                last_opaque = fr.opaque;
                 if let Some(path) = SHOT.with(|s| s.borrow_mut().take()) {
                     write_shot(off.texture(), &path, fr.opaque);
                 } else if o.test.is_none() && frames >= o.frames {
@@ -456,6 +512,13 @@ fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
             webgpu::wait_idle();
             continue;
         }
+        // a shot asked for while the page is at rest: the picture on screen is the last frame
+        if frames > 0 && !WANT_FRAME.with(|f| f.get()) && !rt::frame_pending(c) {
+            if let Some(path) = SHOT.with(|s| s.borrow_mut().take()) {
+                webgpu::wait_idle();
+                write_shot(off.texture(), &path, last_opaque);
+            }
+        }
         webgpu::poll();
         let wake = next_wake(next_frame, false);
         let ms = (wake - rt::page_now()).clamp(0.0, 20.0);
@@ -463,6 +526,9 @@ fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
             std::thread::sleep(Duration::from_secs_f64(ms / 1000.0));
         }
     };
+    if let Some(enc) = encoder {
+        enc.finish(frames);
+    }
     #[cfg(feature = "agent")]
     {
         plugins::shutdown();
@@ -471,6 +537,48 @@ fn run_headless(o: Opts, (w, h, dpr): (u32, u32, f64)) -> i32 {
     rt::reset_page();
     drop(page);
     code
+}
+
+/// `--record`: raw RGBA frames into ffmpeg's stdin, H.264 out.
+struct Encoder {
+    child: std::process::Child,
+    path: String,
+    written: u32,
+}
+
+impl Encoder {
+    fn start(path: &str, w: u32, h: u32, fps: f64) -> Encoder {
+        use std::process::{Command, Stdio};
+        if let Some(dir) = std::path::Path::new(path).parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let child = Command::new("ffmpeg")
+            .args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{w}x{h}"), "-r", &format!("{fps}"), "-i", "-"])
+            .args(["-c:v", "libx264", "-preset", "slow", "-crf", "17", "-pix_fmt", "yuv420p", "-movflags", "+faststart", path])
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("ffmpeg (brew install ffmpeg)");
+        say!("recording {w}x{h} @{fps} → {path}");
+        Encoder { child, path: path.to_string(), written: 0 }
+    }
+    fn frame(&mut self, tex: &wgpu::Texture) {
+        use std::io::Write;
+        match webgpu::image::read_rgba(webgpu::device(), webgpu::queue(), tex, true, false) {
+            Ok((_, _, px)) => {
+                if let Some(stdin) = self.child.stdin.as_mut()
+                    && stdin.write_all(&px).is_ok()
+                {
+                    self.written += 1;
+                }
+            }
+            Err(e) => say!("readback failed: {e}"),
+        }
+    }
+    fn finish(mut self, drawn: u32) {
+        drop(self.child.stdin.take());
+        let ok = self.child.wait().map(|s| s.success()).unwrap_or(false);
+        say!("recorded {} frames ({} drawn) → {} ({})", self.written, drawn, self.path, if ok { "ok" } else { "ffmpeg failed" });
+    }
 }
 
 // ------------------------------------------------------------------------------- windowed
