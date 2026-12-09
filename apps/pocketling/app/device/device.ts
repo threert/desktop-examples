@@ -381,7 +381,7 @@ export class Device {
   setKey(id: ButtonId, holder: string, down: boolean) {
     const k = this.keys.find((x) => x.id === id);
     if (!k) return;
-    if (down) k.holders.add(holder); else k.holders.delete(holder);
+    if (down) { k.holders.add(holder); this.attention(); } else k.holders.delete(holder);
     const isDown = k.holders.size > 0;
     if (isDown === k.down) return;
     k.down = isDown;
