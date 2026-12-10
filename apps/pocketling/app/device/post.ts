@@ -7,10 +7,11 @@
 // window is transparent, so the picture carries alpha (the toy's coverage and its shadow) and the
 // final pass tone maps the colour un-premultiplied, then premultiplies it again for the compositor.
 import {
-  AdditiveBlending, HalfFloatType, LinearFilter, NoBlending, NodeMaterial, QuadMesh, RenderTarget, Vector2,
+  AdditiveBlending, HalfFloatType, LinearFilter, Matrix4, NoBlending, NodeMaterial, QuadMesh, RenderTarget, Vector2,
   type Camera, type Scene, type WebGPURenderer,
 } from 'three/webgpu';
-import { Fn, float, screenCoordinate, screenUV, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
+import { Fn, float, normalize, screenCoordinate, screenUV, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
+import type { Lcd } from './lcd';
 import { wgsl } from './tsl';
 
 const prefilterFn = wgsl(/* wgsl */ `
@@ -78,6 +79,18 @@ export class Post {
   private readonly downMat: NodeMaterial;
   private readonly upMat: NodeMaterial;
   private readonly finalMat: NodeMaterial;
+  // ---- a resting toy (desktop port): its lit frame is rendered twice, once with the screen dark (s0)
+  // and once with it white (the scene target), and every later picture of the creature is rebuilt in
+  // the final pass as s0 + E·(white − s0), E being the screen's light at the pixel: the lens over it
+  // and the multisample resolve are linear in that light, so this is the frame a full render gives
+  private readonly s0: RenderTarget;
+  private readonly copyMat: NodeMaterial;
+  private finalScreenMat: NodeMaterial | null = null;
+  /** clip space → the toy's space, for the rays to the screen's plane (the pose the frame was baked in) */
+  private readonly toToy = uniform(new Matrix4());
+  private lcd: Lcd | null = null;
+  /** the two renders are current: finalScreen() may be used */
+  baked = false;
   private readonly tMap = texture(null as any);
   private readonly texel = uniform(new Vector2());
   private readonly u = {
@@ -86,7 +99,7 @@ export class Post {
   private readonly tScene: any;
   private readonly tBloom: any;
   bloom = true;
-  private bloomReady = false;
+  bloomReady = false;
   bloomStrength = 0.09;
   grain = 0.022;
   vignette = 0.22;
@@ -117,6 +130,8 @@ export class Post {
       s.addAssign(tap(0, 0).mul(4));
       return vec4(s.div(16), 1);
     })(), AdditiveBlending);
+    this.s0 = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter });
+    this.copyMat = mat(this.tMap.sample(screenUV));
     this.tScene = texture(this.scene.texture);
     this.tBloom = texture(this.down[0].texture);
     const u = this.u;
@@ -129,8 +144,74 @@ export class Post {
   /** the scene's target: what the toy is drawn into before the lens */
   get target() { return this.scene; }
 
+  /** the screen whose picture finalScreen() redraws; lcdZ: its plane in the toy's space */
+  attachScreen(lcd: Lcd, lcdZ: number) {
+    this.lcd = lcd;
+    const rect = lcd.rect, u = this.u;
+    const ndc = vec2(screenUV.x.mul(2).sub(1), screenUV.y.mul(-2).add(1));
+    const p0 = this.toToy.mul(vec4(ndc, 0.25, 1)), p1 = this.toToy.mul(vec4(ndc, 0.75, 1));
+    const a = p0.xyz.div(p0.w), b = p1.xyz.div(p1.w);
+    const d = b.sub(a);
+    const hit = a.add(d.mul(float(lcdZ).sub(a.z).div(d.z)));
+    const uv = hit.xy.sub(vec2(rect.x, rect.y)).div(rect.z);
+    // the screen faces +z in the toy's space: the cosine of the view is the ray's own z
+    const cosV = normalize(d).z.negate().clamp(0, 1);
+    const e = d.z.abs().greaterThan(1e-4).select(lcd.emission(uv, cosV), vec3(0));
+    const dark = texture(this.s0.texture).sample(screenUV), white = this.tScene.sample(screenUV);
+    const scene = vec4(dark.rgb.add(e.mul(white.rgb.sub(dark.rgb))), dark.a);
+    const m = new NodeMaterial();
+    m.fragmentNode = finalFn({
+      scene, bloom: this.tBloom.sample(screenUV).rgb, uv: screenUV, frag: screenCoordinate,
+      bloomStrength: u.bloomStrength, exposure: u.exposure, vignette: u.vignette, grain: u.grain, seed: u.seed, aspect: u.aspect,
+    });
+    m.depthTest = m.depthWrite = false;
+    m.blending = NoBlending;
+    m.toneMapped = false;
+    this.finalScreenMat = m;
+  }
+
+  /** a resting toy: its frame with the screen dark and white (toToy: clip space → the toy's space) */
+  bake(scene: Scene, camera: Camera, toToy: Matrix4) {
+    const r = this.renderer, lcd = this.lcd!;
+    r.setClearColor(0x000000, 0);
+    lcd.mode.value = 1;
+    r.setRenderTarget(this.scene);
+    r.clear();
+    r.render(scene, camera);
+    this.tMap.value = this.scene.texture;
+    this.quad.material = this.copyMat;
+    r.setRenderTarget(this.s0);
+    this.quad.render(r);
+    lcd.mode.value = 2;
+    r.setRenderTarget(this.scene);
+    r.clear();
+    r.render(scene, camera);
+    lcd.mode.value = 0;
+    this.toToy.value.copy(toToy);
+    this.baked = true;
+  }
+
+  /** the creature's new picture on the resting toy: one pass, no scene */
+  finalScreen(seed: number, out: RenderTarget | null = null) {
+    const r = this.renderer;
+    this.setFinal(seed, this.bloom && this.bloomReady);
+    this.quad.material = this.finalScreenMat!;
+    r.setRenderTarget(out);
+    this.quad.render(r);
+  }
+
+  private setFinal(seed: number, bloom: boolean) {
+    this.u.bloomStrength.value = bloom ? this.bloomStrength : 0;
+    this.u.exposure.value = this.exposure;
+    this.u.vignette.value = this.vignette;
+    this.u.grain.value = this.grain;
+    this.u.seed.value = seed % 61;
+  }
+
   setSize(w: number, h: number) {
     this.scene.setSize(w, h);
+    this.s0.setSize(w, h);
+    this.baked = false;
     let dw = Math.max(1, w >> 1), dh = Math.max(1, h >> 1);
     for (const t of this.down) { t.setSize(dw, dh); dw = Math.max(1, dw >> 1); dh = Math.max(1, dh >> 1); }
     this.u.aspect.value = w / h;
@@ -140,6 +221,7 @@ export class Post {
    *  changed, which never reaches the bloom threshold), so the last bloom is reused */
   render(scene: Scene, camera: Camera, seed: number, out: RenderTarget | null = null, freshBloom = true) {
     const r = this.renderer;
+    this.baked = false;
     r.setRenderTarget(this.scene);
     r.setClearColor(0x000000, 0);
     r.clear();
@@ -177,10 +259,7 @@ export class Post {
     } else {
       this.u.bloomStrength.value = 0;
     }
-    this.u.exposure.value = this.exposure;
-    this.u.vignette.value = this.vignette;
-    this.u.grain.value = this.grain;
-    this.u.seed.value = seed % 61;
+    this.setFinal(seed, this.bloom);
     this.quad.material = this.finalMat;
     r.setRenderTarget(out);
     this.quad.render(r);

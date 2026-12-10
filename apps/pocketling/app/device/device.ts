@@ -109,6 +109,15 @@ export class Device {
   deskDirty = false;
   /** render timing, for tests */
   readonly renderMs: number[] = [];
+  /** what the frames cost (__desktop_stats): full renders, the two-render bakes of a resting toy,
+   *  and the one-pass frames that only redraw the creature's picture on it */
+  readonly counts = { full: 0, bake: 0, screen: 0, ticks: 0 };
+  /** --full-frames: upstream's way (every frame a full render, no doze): for measuring */
+  fullFrames = false;
+  /** the pose the resting frame was baked in: anything that moves makes it stale */
+  private readonly sig = new Float64Array(16 + 3 + 3);
+  private readonly sigNow = new Float64Array(16 + 3 + 3);
+  private readonly toToy = new Matrix4();
 
   /** the keys' tick (Web Audio); main.ts turns it off headless */
   readonly sound = new Sound();
@@ -153,6 +162,7 @@ export class Device {
     const dims = this.dims;
     this.pet = pet;
     this.lcd = new Lcd(dims, pet.texture, pet.cells);
+    this.post.attachScreen(this.lcd, dims.LCD_Z);
     const matFor: Record<string, Material> = {
       shell_front: mats.shellFront, shell_back: mats.shellBack, battery_door: mats.shellBack, bezel: mats.bezel,
       mask: mats.mask, lcd: this.lcd.material, lens: mats.lens, btn_a: mats.btnA, btn_b: mats.btnB, btn_c: mats.btnC,
@@ -238,10 +248,14 @@ export class Device {
     const t = now();
     const gap = t - this.last;
     // a long gap (the Mac slept, the clock jumped): time away, as upstream counts it on return
-    if (gap > 5000 && this.pet) this.pet.away(gap);
+    // (a frozen pet counts its own frozen time when it thaws)
+    if (gap > 5000 && this.pet && !this.pet.frozen) this.pet.away(gap);
     const dt = Math.min(0.1, Math.max(0, gap / 1000));
     this.last = t;
 
+    this.counts.ticks++;
+    const pet0 = this.pet;
+    this.rig.swayTarget = pet0 && pet0.dozing ? 0 : 1;
     let moving = this.rig.update(dt);
     if (this.wheel.on && t - this.wheel.t > 120) {
       this.wheel.on = false;
@@ -252,7 +266,9 @@ export class Device {
     const pet = this.pet;
     if (pet) {
       pet.motion(this.rig.out.roll, this.rig.out.pitch, this.rig.spin);
-      if (pet.update(dt)) this.dirty = true;
+      // the creature's own clock is real time (a dozing pet ticks a few times a second; the toy's
+      // springs above take at most 0.1 s a step, the creature and its care the whole gap)
+      if (pet.update(Math.min(3.5, Math.max(0, gap / 1000)))) this.dirty = true;
       this.lcd.setBacklight(pet.backlight);
     }
     if (this.stepKeys(dt)) moving = true;
@@ -271,7 +287,23 @@ export class Device {
         this.shadow.update(this.renderer, this.scene);
         this.shadowDirty = false;
       }
-      this.post.render(this.scene, this.camera, this.drawn, this.output, moved);
+      // a still toy (nothing moving, the sway faded out): its lit frame is baked once, then only the
+      // creature's picture is redrawn on it, in the final pass (Post.finalScreen)
+      const still = !this.fullFrames && !moving && !chainMoving && !dragging && this.rig.swayAmp === 0;
+      const same = still && this.sameView();
+      if (still && same && this.post.baked) {
+        this.post.finalScreen(this.drawn, this.output);
+        this.counts.screen++;
+      } else if (still && this.post.bloomReady) {
+        this.sig.set(this.sigNow);
+        this.toToy.copy(this.pivot.matrixWorld).invert().multiply(this.camera.matrixWorld).multiply(this.camera.projectionMatrixInverse);
+        this.post.bake(this.scene, this.camera, this.toToy);
+        this.post.finalScreen(this.drawn, this.output);
+        this.counts.bake++;
+      } else {
+        this.post.render(this.scene, this.camera, this.drawn, this.output, moved);
+        this.counts.full++;
+      }
       this.afterRender?.();
       // three's render() restarts its own rAF loop: a resting pet must not wake every vsync
       (this.renderer as unknown as { _animation?: { stop(): void } })._animation?.stop();
@@ -284,7 +316,29 @@ export class Device {
       this.afterRender?.();
     }
     if (moving || chainMoving || dragging || this.dirty) this.wake();
-    else this.idle(1000 / 12);
+    else {
+      // the creature's next frame that matters (Infinity: asleep and still, nothing until a touch)
+      const ms = this.pet ? this.pet.nextFrameMs() : 1000 / 12;
+      if (Number.isFinite(ms)) this.idle(ms);
+    }
+  }
+
+  /** the pose, the chain's place and the keys as they are now, against the baked ones */
+  private sameView() {
+    const v = this.sigNow;
+    v.set(this.pivot.matrixWorld.elements, 0);
+    const g = this.chain.group.position;
+    v[16] = g.x; v[17] = g.y; v[18] = g.z;
+    for (let i = 0; i < 3; i++) v[19 + i] = this.keys[i]?.mesh.position.z ?? 0;
+    for (let i = 0; i < v.length; i++) if (Math.abs(v[i] - this.sig[i]) > 1e-7) return false;
+    return true;
+  }
+
+  /** someone is here (a click, a key, the pointer over the pet): full frame rate, the sway back */
+  attention() {
+    if (!this.pet) return;
+    if (this.pet.frozen) this.last = now(); // the frozen time is the pet's to count, not a long frame
+    this.pet.attention();
   }
 
   private syncChain() {
@@ -320,14 +374,14 @@ export class Device {
   }
 
   /** draw on the next frame */
-  invalidate() { this.dirty = true; this.shadowDirty = true; this.wake(); }
+  invalidate() { this.dirty = true; this.shadowDirty = true; this.post.baked = false; this.wake(); }
 
   // ---------------------------------------------------------------- input
 
   setKey(id: ButtonId, holder: string, down: boolean) {
     const k = this.keys.find((x) => x.id === id);
     if (!k) return;
-    if (down) k.holders.add(holder); else k.holders.delete(holder);
+    if (down) { k.holders.add(holder); this.attention(); } else k.holders.delete(holder);
     const isDown = k.holders.size > 0;
     if (isDown === k.down) return;
     k.down = isDown;
@@ -359,6 +413,7 @@ export class Device {
   }
 
   input(kind: string, a: number, b: number, c: number, text?: string) {
+    if (kind === 'down' || kind === 'up' || kind === 'move' || kind === 'near' || kind === 'wheel' || kind === 'key') this.attention();
     switch (kind) {
       case 'mods': this.mods = a; break;
       case 'move': this.onMove(a, b); break;

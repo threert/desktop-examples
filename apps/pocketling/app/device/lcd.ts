@@ -5,7 +5,7 @@
 // quite black and a little contrast lost at a steep angle. Upstream's ShaderMaterial as a NodeMaterial:
 // the derivatives and texture fetches in the node graph, the rest in WGSL (wgsl.ts's noise).
 import { NodeMaterial, Vector4, type Texture } from 'three/webgpu';
-import { dFdx, dFdy, float, fwidth, max, normalView, positionLocal, positionViewDirection, texture, uniform, vec2, vec4 } from 'three/tsl';
+import { dFdx, dFdy, float, fwidth, max, normalView, positionLocal, positionViewDirection, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
 import { wgsl, code } from './tsl';
 import { lib } from './wgsl';
 import type { Dims } from './shape';
@@ -51,28 +51,40 @@ fn pk_cover(x: f32, w: f32, a: f32, b: f32) -> f32 {
 
 export class Lcd {
   readonly material: NodeMaterial;
-  private readonly backlight = uniform(1);
-  private readonly cells = uniform(240);
+  readonly backlight = uniform(1);
+  readonly cells = uniform(240);
+  /** 0: the picture; 1: black, 2: white (the two renders a resting toy's frame is rebuilt from, see Post) */
+  readonly mode = uniform(0);
+  /** the active area in the toy's cm: x, y (lower left), size */
+  readonly rect: Vector4;
+  private readonly tex: any;
 
   constructor(dims: Dims, picture: Texture, cells: number) {
     this.cells.value = cells;
-    const tex = texture(picture);
+    this.tex = texture(picture);
     const half = dims.LCD_ACTIVE / 2;
-    const rect = new Vector4(dims.BX - half, dims.BY - half, dims.LCD_ACTIVE, 0);
-    const uv = positionLocal.xy.sub(vec2(rect.x, rect.y)).div(rect.z).toVar('lcdUv');
+    this.rect = new Vector4(dims.BX - half, dims.BY - half, dims.LCD_ACTIVE, 0);
+    const uv = positionLocal.xy.sub(vec2(this.rect.x, this.rect.y)).div(this.rect.z).toVar('lcdUv');
+    const cosV = normalView.dot(positionViewDirection).clamp(0, 1);
+    const e = this.emission(uv, cosV);
+    this.material = new NodeMaterial();
+    this.material.name = 'lcd';
+    this.material.fragmentNode = vec4(this.mode.lessThan(0.5).select(e, this.mode.lessThan(1.5).select(vec3(0), vec3(1))), 1);
+  }
+
+  /** the light the screen gives at a point of it: `uv` on the active area, `cosV` the view's angle.
+   *  Used by the screen's own material and by the final pass that redraws only the picture (Post). */
+  emission(uv: any, cosV: any): any {
+    const tex = this.tex;
     const cuv = uv.mul(this.cells);
-    const w = max(fwidth(cuv), vec2(1e-4)).toVar('lcdW');
+    const w = max(fwidth(cuv), vec2(1e-4));
     const cell = cuv.floor().clamp(0, this.cells.sub(1));
     // the picture's rows are WebGPU's (top first): v runs down there, up here
     const flip = (p: any) => vec2(p.x, float(1).sub(p.y));
     const cellCol = tex.sample(flip(cell.add(0.5).div(this.cells))).level(float(0)).rgb;
-    const dx = dFdx(uv).mul(1.7), dy = dFdy(uv).mul(1.7);
+    const dx: any = dFdx(uv).mul(1.7), dy: any = dFdy(uv).mul(1.7);
     const smoothCol = tex.sample(flip(uv)).grad(vec2(dx.x, dx.y.negate()), vec2(dy.x, dy.y.negate())).rgb;
-    const cosV = normalView.dot(positionViewDirection).clamp(0, 1);
-    const e = lcdFn({ uv, w, cellCol, smoothCol, cosV, cells: this.cells, backlight: this.backlight, gain: float(1.05) });
-    this.material = new NodeMaterial();
-    this.material.name = 'lcd';
-    this.material.fragmentNode = vec4(e, 1);
+    return lcdFn({ uv, w, cellCol, smoothCol, cosV, cells: this.cells, backlight: this.backlight, gain: float(1.05) });
   }
 
   /** upstream copies the pet's picture into a mipmapped target here; ours renders straight into one */

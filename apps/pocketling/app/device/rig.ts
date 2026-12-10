@@ -12,6 +12,10 @@ export class Rig {
   leanX = 0; leanY = 0;
   private lx = 0; private ly = 0;
   sway = true;
+  /** desktop port: the idle sway's strength, easing to `swayTarget` (0 while the pet dozes, so a
+   *  resting toy is still and its lit frame can be reused) */
+  swayAmp = 1;
+  swayTarget = 1;
   private t = 0;
   out = { yaw: 0, pitch: 0, roll: 0 };
   spin = 0;
@@ -64,11 +68,16 @@ export class Rig {
     this.lx += (this.leanX - this.lx) * lk;
     this.ly += (this.leanY - this.ly) * lk;
     let sy = 0, sp = 0, sr = 0;
-    if (this.sway) {
-      const t = this.t;
-      sy = 0.016 * Math.sin(t * 0.47) + 0.009 * Math.sin(t * 0.83 + 1.3);
-      sp = 0.011 * Math.sin(t * 0.39 + 2.1) + 0.006 * Math.sin(t * 0.71 + 0.4);
-      sr = 0.007 * Math.sin(t * 0.29 + 0.7);
+    const ampWas = this.swayAmp;
+    if (this.swayAmp !== this.swayTarget) {
+      this.swayAmp += (this.swayTarget - this.swayAmp) * (1 - Math.exp(-dt * 1.6));
+      if (Math.abs(this.swayTarget - this.swayAmp) < 0.002) this.swayAmp = this.swayTarget;
+    }
+    if (this.sway && this.swayAmp > 0) {
+      const t = this.t, k = this.swayAmp;
+      sy = k * (0.016 * Math.sin(t * 0.47) + 0.009 * Math.sin(t * 0.83 + 1.3));
+      sp = k * (0.011 * Math.sin(t * 0.39 + 2.1) + 0.006 * Math.sin(t * 0.71 + 0.4));
+      sr = k * 0.007 * Math.sin(t * 0.29 + 0.7);
     }
     this.out.yaw = this.yaw + sy + this.lx * 0.075;
     this.out.pitch = this.pitch + sp + this.ly * 0.06;
@@ -78,6 +87,7 @@ export class Rig {
       Math.abs(this.leanX - this.lx) > 1e-4 || Math.abs(this.leanY - this.ly) > 1e-4;
     // upstream returns `moving || this.sway` (60 frames a second for the idle sway); a desktop pet
     // draws only when something moved: the sway rides along with the frames that happen anyway
-    return moving;
+    // a fading sway moves the toy: frames until it has settled
+    return moving || ampWas !== this.swayAmp;
   }
 }

@@ -14,6 +14,7 @@ import { wgsl, code } from '../device/tsl';
 import { AUX_ENTRY, COMPOSITE, MARCH, MARCH_ENTRY } from './shaders';
 import { CAM, groundY, PALETTE, PEBBLE_C, project, RES, srgbToLinear } from './world';
 import { neutralPose, neutralProps } from './pose';
+import { COMP_FIELDS, MARCH_FIELDS, RawPasses } from './raw';
 import type { Pose, Props, ShellPiece } from './pose';
 
 export function allFinite(o: unknown): boolean {
@@ -37,7 +38,6 @@ export class PetView {
   private readonly u1: Record<string, U>;
   private readonly u2: Record<string, U>;
   private readonly fillCol = uniform(new Color());
-  private lastKey = '';
   drawn = false;
 
   constructor() {
@@ -48,6 +48,9 @@ export class PetView {
     });
     this.target.texture.name = 'pocketling-lcd';
     this.target.texture.anisotropy = 4;
+    // four levels (480 to 60 texels) are all the LCD samples, even on a 1x display: three takes the
+    // count from `mipmaps` and generates those, three passes a picture instead of eight
+    this.target.texture.mipmaps = [0, 1, 2, 3].map((l) => ({ width: RES >> l, height: RES >> l, data: null })) as unknown as typeof this.target.texture.mipmaps;
     this.gbuf = new RenderTarget(RES, RES, {
       count: 2, type: UnsignedByteType, format: RGBAFormat,
       minFilter: NearestFilter, magFilter: NearestFilter, generateMipmaps: false, depthBuffer: false, stencilBuffer: false,
@@ -104,7 +107,7 @@ export class PetView {
   private readonly tmp = new Vector3();
   private readonly pr = { x: 0, y: 0, depth: 0 };
 
-  invalidate() { this.lastKey = ''; this.drawn = false; }
+  invalidate() { this.keyNow.length = 0; this.drawn = false; }
 
   setPose(p: Pose, props: Props, night: boolean): boolean {
     if (!allFinite(p) || !allFinite(props)) return false;
@@ -113,12 +116,26 @@ export class PetView {
     return this.changed();
   }
 
+  /** the picture changes when a uniform does (to the precision upstream's key string compared at):
+   *  compared as numbers here, without building that string every tick */
   private changed(): boolean {
-    const key = this.key();
-    if (key === this.lastKey && this.drawn) return false;
-    this.lastKey = key;
+    const k = this.keyNow;
+    let n = 0, diff = k.length === 0;
+    const put = (v: number, q: number) => {
+      const x = Math.round(v * q);
+      if (n >= k.length) { k.push(x); diff = true; } else if (k[n] !== x) { k[n] = x; diff = true; }
+      n++;
+    };
+    for (const v of this.values() as any[]) {
+      if (typeof v === 'number') put(v, 1e4);
+      else if (v && 'elements' in v) for (const e of v.elements as number[]) put(e, 1e4);
+      else if (v && 'w' in v) { put(v.x, 1e3); put(v.y, 1e3); put(v.z, 1e3); put(v.w, 1e3); }
+      else if (v && 'z' in v) { put(v.x, 1e4); put(v.y, 1e4); put(v.z, 1e4); }
+    }
+    if (!diff && this.drawn) return false;
     return true;
   }
+  private readonly keyNow: number[] = [];
 
   private load(p: Pose, props: Props, night: boolean): boolean {
     const u = this.u1, w = this.u2;
@@ -230,18 +247,8 @@ export class PetView {
     return true;
   }
 
-  private key(): string {
-    let s = '';
-    for (const v of this.values() as any[]) {
-      if (typeof v === 'number') s += v.toFixed(4) + ',';
-      else if (v && 'elements' in v) s += (v.elements as number[]).map((e) => e.toFixed(4)).join(',') + ';';
-      else if (v && 'w' in v) s += `${v.x.toFixed(3)},${v.y.toFixed(3)},${v.z.toFixed(3)},${v.w.toFixed(3)};`;
-      else if (v && 'z' in v) s += `${v.x.toFixed(4)},${v.y.toFixed(4)},${v.z.toFixed(4)};`;
-    }
-    return s;
-  }
-
   fill(renderer: WebGPURenderer, night: boolean) {
+    this.fullNext = true;
     const c = PALETTE.paper[night ? 2 : 0];
     (this.fillCol.value as Color).setRGB(srgbToLinear(c[0]), srgbToLinear(c[1]), srgbToLinear(c[2]));
     this.pass(renderer, () => {
@@ -250,7 +257,74 @@ export class PetView {
     });
   }
 
+  /** the creature's passes as plain WebGPU (raw.ts), once three has made the picture's texture;
+   *  null: three's node-material passes below (also the fallback if the raw ones cannot start) */
+  private raw: RawPasses | null = null;
+  private rawTried = false;
+  /** --three-passes (tests): the node-material passes, to compare with */
+  threePasses = false;
+
+  /** the next raw picture redraws everything (after a fill, the night's palette, a start) */
+  private fullNext = true;
+  private lastNight = -1;
+
+  /** where this picture can differ from a still scene (GL pixels x0, y0, x1, y1; null: anywhere):
+   *  the figures' own circles (the march looks for a figure only inside them), the creature's ground
+   *  shadow, the berry's and the ball's shadows, the hearts, the bubble and the dizzy stars */
+  private region(): number[] | null {
+    const u = this.u1 as Record<string, any>, w = this.u2 as Record<string, any>;
+    const night = u.uNight.value;
+    if (night !== this.lastNight) { this.lastNight = night; return null; }
+    if (u.uEgg.value.x > 0.5 || u.uShell.value.x > 0.5 || w.uBurst.value.w >= 0) return null;
+    const r = [Infinity, Infinity, -Infinity, -Infinity];
+    const box = (x0: number, y0: number, x1: number, y1: number) => { r[0] = Math.min(r[0], x0); r[1] = Math.min(r[1], y0); r[2] = Math.max(r[2], x1); r[3] = Math.max(r[3], y1); };
+    const circle = (x: number, y: number, rad: number) => box(x - rad, y - rad, x + rad, y + rad);
+    const n = [u.uNear0, u.uNear1, u.uNear2, u.uNear4].map((v) => v.value as Vector4);
+    circle(n[0].x, n[0].y, n[0].z);
+    // the berry's and the ball's shadows lie a little beside and below them
+    if (n[1].z > 0) circle(n[1].x, n[1].y, n[1].z * 1.6);
+    if (n[2].z > 0) circle(n[2].x, n[2].y, n[2].z * 1.6);
+    if (n[3].z > 0) circle(n[3].x, n[3].y, n[3].z);
+    const sh = u.uShadow.value as Vector4;
+    for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const x = sh.x + dx * sh.z, z = sh.y + dz * sh.w;
+      project(this.tmp.set(x, groundY(x, z), z), this.pr);
+      circle(this.pr.x, this.pr.y, 3);
+    }
+    for (const h of [w.uHeart0, w.uHeart1, w.uHeart2].map((v) => v.value as Vector4)) if (h.w > 0.5) circle(h.x, h.y, h.z * 1.7 + 3);
+    const b = w.uBubble.value as Vector4;
+    if (b.z > 0.5) circle(b.x, b.y, b.z * 1.3 + 4);
+    const dz = w.uDizzy.value as Vector4;
+    if (dz.w > 0) circle(dz.x, dz.y, dz.z + 12);
+    return [r[0] - 3, r[1] - 3, r[2] + 3, r[3] + 3];
+  }
+
+  private pack(out: Float32Array, fields: readonly string[], u: Record<string, U>) {
+    let o = 0;
+    for (const f of fields) {
+      const name = f.split(':')[0];
+      const v = u['u' + name[0].toUpperCase() + name.slice(1)].value as any;
+      if (typeof v === 'number') { out[o] = v; out[o + 1] = out[o + 2] = out[o + 3] = 0; o += 4; }
+      else if (v.isMatrix4) { out.set(v.elements, o); o += 16; }
+      else if (v.isMatrix3) { const e = v.elements; for (let c = 0; c < 3; c++) { out[o] = e[c * 3]; out[o + 1] = e[c * 3 + 1]; out[o + 2] = e[c * 3 + 2]; out[o + 3] = 0; o += 4; } }
+      else { out[o] = v.x; out[o + 1] = v.y; out[o + 2] = v.z; out[o + 3] = v.w ?? 0; o += 4; }
+    }
+  }
+
   draw(renderer: WebGPURenderer) {
+    if (!this.rawTried && !this.threePasses) {
+      this.rawTried = true;
+      try { this.raw = new RawPasses(renderer, this.target); } catch (e) { console.warn(`pocketling: three's passes for the creature (${(e as Error).message})`); }
+    }
+    if (this.raw && !this.threePasses) {
+      this.pack(this.raw.marchData, MARCH_FIELDS, this.u1);
+      this.pack(this.raw.compData, COMP_FIELDS, this.u2);
+      const region = this.fullNext ? null : this.region();
+      this.fullNext = false;
+      this.raw.draw(region);
+      this.drawn = true;
+      return;
+    }
     this.pass(renderer, () => {
       renderer.setRenderTarget(this.gbuf);
       this.q1.render(renderer);
@@ -273,6 +347,7 @@ export class PetView {
   }
 
   dispose() {
+    this.raw?.dispose();
     this.target.dispose();
     this.gbuf.dispose();
     this.march.dispose();
