@@ -1,0 +1,37 @@
+[workspace]
+resolver = "2"
+members = ["."]
+
+[package]
+name = "threert-desktop-path"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Standalone native desktop host for ThreeRT hardware ray-traced (--renderer path) apps"
+
+[[bin]]
+name = "threert-desktop-path"
+path = "src/main.rs"
+
+[dependencies]
+threert-render = { path = "../../vendor/ThreeRT/renderer" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wgpu = "30"
+
+[profile.release]
+opt-level = 3
+debug = false
+lto = "thin"
+strip = true
+
+[profile.dev]
+opt-level = 2
+
+[patch.crates-io]
+glamx = { path = "../../vendor/ThreeRT/renderer/third_party/glamx" }
+parry3d = { path = "../../vendor/ThreeRT/renderer/third_party/parry3d" }
+wgpu = { path = "../../vendor/ThreeRT/renderer/third_party/wgpu" }
+wgpu-core = { path = "../../vendor/ThreeRT/renderer/third_party/wgpu-core" }
+wgpu-hal = { path = "../../vendor/ThreeRT/renderer/third_party/wgpu-hal" }

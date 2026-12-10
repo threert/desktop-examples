@@ -3,8 +3,9 @@ resolver = "2"
 # hosts/<family>: the shells that run an app page on a platform family; apps/<id>/targets/desktop:
 # each app's desktop binary (usually one call into hosts/desktop)
 members = ["hosts/desktop", "apps/*/targets/desktop"]
-# ThreeRT's own crates are path dependencies inside the submodule, not members
-exclude = ["vendor"]
+# ThreeRT's own crates are path dependencies inside the submodule, not members;
+# hosts/desktop-path is an isolated workspace (wgpu 30 path tracer) so the webgpu workspace stays strictly on wgpu 25.
+exclude = ["vendor", "hosts/desktop-path"]
 
 [workspace.package]
 version = "0.1.0"

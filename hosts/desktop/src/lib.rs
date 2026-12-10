@@ -17,6 +17,7 @@
 //!   runs it in an ordinary window instead (development).
 //! - an **overlay**: the saver's window, but it never takes the mouse or the keyboard and never
 //!   activates the app: light drawn over a desktop that stays in use underneath.
+//! - a **window**: a standard titled, resizable, opaque foreground macOS application window.
 //!
 //! The frame governor is demand-driven: the page asks for frames (`requestAnimationFrame`) only
 //! while something moves, and the loop sleeps in `WaitUntil` otherwise — an idle pet costs no
@@ -57,6 +58,8 @@ pub enum WindowKind {
     /// transparent) that never takes the mouse or the keyboard: light over a desktop that stays
     /// in use underneath
     Overlay,
+    /// a standard application window: titled, resizable, opaque, foreground (`ActivationPolicy::Regular`)
+    Window,
 }
 
 /// What an example binary tells the host about itself.
@@ -82,6 +85,10 @@ fn saver() -> bool {
 
 fn overlay() -> bool {
     spec().window == WindowKind::Overlay
+}
+
+fn standard_window() -> bool {
+    spec().window == WindowKind::Window
 }
 
 static SPEC: std::sync::OnceLock<Spec> = std::sync::OnceLock::new();
@@ -806,17 +813,28 @@ impl App {
         if saver() {
             return self.create_saver(el);
         }
-        let saved = self.o.at.or_else(bridge::load_window_pos);
-        let mut attrs = WindowAttributes::default()
-            .with_title(spec().name)
-            .with_inner_size(LogicalSize::new(self.o.size.0, self.o.size.1))
-            .with_transparent(true)
-            .with_decorations(false)
-            .with_resizable(false)
-            .with_window_level(WindowLevel::AlwaysOnTop)
-            .with_visible(false);
+        let is_window = standard_window();
+        let saved = if is_window { self.o.at } else { self.o.at.or_else(bridge::load_window_pos) };
+        let mut attrs = if is_window {
+            WindowAttributes::default()
+                .with_title(spec().name)
+                .with_inner_size(LogicalSize::new(self.o.size.0, self.o.size.1))
+                .with_transparent(false)
+                .with_decorations(true)
+                .with_resizable(true)
+                .with_visible(false)
+        } else {
+            WindowAttributes::default()
+                .with_title(spec().name)
+                .with_inner_size(LogicalSize::new(self.o.size.0, self.o.size.1))
+                .with_transparent(true)
+                .with_decorations(false)
+                .with_resizable(false)
+                .with_window_level(WindowLevel::AlwaysOnTop)
+                .with_visible(false)
+        };
         #[cfg(target_os = "macos")]
-        {
+        if !is_window {
             use winit::platform::macos::WindowAttributesExtMacOS;
             attrs = attrs.with_has_shadow(false).with_accepts_first_mouse(true);
         }
@@ -824,7 +842,7 @@ impl App {
             attrs = attrs.with_position(LogicalPosition::new(x, y));
         }
         let window = Arc::new(el.create_window(attrs).map_err(|e| format!("window: {e}"))?);
-        if saved.is_none() {
+        if !is_window && saved.is_none() {
             // first run: bottom-right of the main screen, above the Dock
             if let Some(m) = window.current_monitor().or_else(|| el.primary_monitor()) {
                 let s = m.scale_factor();
@@ -840,10 +858,17 @@ impl App {
         let size = window.inner_size();
         let surface = webgpu::instance().create_surface(window.clone()).map_err(|e| format!("surface: {e}"))?;
         let caps = surface.get_capabilities(webgpu::adapter());
-        let alpha_mode = [wgpu::CompositeAlphaMode::PreMultiplied, wgpu::CompositeAlphaMode::PostMultiplied, wgpu::CompositeAlphaMode::Inherit]
-            .into_iter()
-            .find(|m| caps.alpha_modes.contains(m))
-            .ok_or_else(|| format!("no transparent alpha mode in {:?}", caps.alpha_modes))?;
+        let alpha_mode = if is_window {
+            [wgpu::CompositeAlphaMode::Opaque, wgpu::CompositeAlphaMode::Auto]
+                .into_iter()
+                .find(|m| caps.alpha_modes.contains(m))
+                .unwrap_or(caps.alpha_modes[0])
+        } else {
+            [wgpu::CompositeAlphaMode::PreMultiplied, wgpu::CompositeAlphaMode::PostMultiplied, wgpu::CompositeAlphaMode::Inherit]
+                .into_iter()
+                .find(|m| caps.alpha_modes.contains(m))
+                .ok_or_else(|| format!("no transparent alpha mode in {:?}", caps.alpha_modes))?
+        };
         let format = if caps.formats.contains(&wgpu::TextureFormat::Bgra8Unorm) { wgpu::TextureFormat::Bgra8Unorm } else { caps.formats[0] };
         let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
         if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
@@ -862,7 +887,7 @@ impl App {
         surface.configure(webgpu::device(), &config);
         window.set_ime_allowed(true);
         #[cfg(target_os = "macos")]
-        {
+        if !is_window {
             mac::configure_window(&window);
             mac::track_mouse(&window);
             if !self.o.dock {
@@ -1325,7 +1350,7 @@ impl ApplicationHandler<UserEvent> for App {
                     input(c, "moved", x, y, 0.0, None);
                 }
             }
-            WindowEvent::CursorMoved { position, .. } if saver() => {
+            WindowEvent::CursorMoved { position, .. } if saver() || standard_window() => {
                 let (x, y) = (position.x / w.scale, position.y / w.scale);
                 w.cursor = (x, y);
                 input(c, "move", x, y, 0.0, None);
@@ -1450,7 +1475,11 @@ pub fn run(spec: Spec) -> ! {
     bridge::init_paths(&o);
 
     let gpu = webgpu::init(&webgpu::GpuOptions {
-        power_preference: wgpu::PowerPreference::LowPower,
+        power_preference: if standard_window() {
+            wgpu::PowerPreference::HighPerformance
+        } else {
+            wgpu::PowerPreference::LowPower
+        },
         memory_hints: wgpu::MemoryHints::MemoryUsage,
         ..Default::default()
     });
@@ -1468,13 +1497,13 @@ pub fn run(spec: Spec) -> ! {
     #[cfg(target_os = "macos")]
     {
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
-        // a saver's --window behaves like any app; covering the screen it has no Dock icon
-        let regular = o.dock || (saver() && o.window.is_some());
+        // a standard window or saver --window behaves like any app; pets and screen-covering savers have no Dock icon
+        let regular = o.dock || standard_window() || (saver() && o.window.is_some());
         builder.with_activation_policy(if regular { ActivationPolicy::Regular } else { ActivationPolicy::Accessory });
         // a pet starts in the background: launching it (at login, say) leaves your app active; a
-        // saver activates itself when it shows
+        // saver activates itself when it shows; a standard window activates immediately
         builder.with_activate_ignoring_other_apps(regular);
-        builder.with_default_menu(false);
+        builder.with_default_menu(standard_window());
     }
     let el = builder.build().expect("event loop");
     let waker = Mutex::new(el.create_proxy());
