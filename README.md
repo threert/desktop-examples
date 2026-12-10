@@ -88,12 +88,13 @@ apps/<id>/                 one app, every platform it runs on
                            hosts/desktop), entitlements and native helpers when the app needs them
     electron/              a baseline: the same app.js in Electron, for measurements
 hosts/<family>/            the native shells that run any app's page on a platform family
-  desktop/                 crate threert-desktop: macOS today (Windows, Linux and SteamOS next)
-packages/                  shared JavaScript: lite, a small WebGPU renderer
+  desktop/                 crate threert-desktop (wgpu 25 + threert-jsc + threert-webgpu): macOS `pet`, `saver`, `overlay`, and `window` modes, plus generic `threert-desktop-webgpu` binary
+  desktop-path/            isolated Cargo workspace (wgpu 30 + threert-render LiveCore + GameSession + winit): standalone `--renderer path` desktop host
+packages/                  shared JavaScript: `lite` (small WebGPU renderer) and `threert-webgpu-adapter` (`@threert/scene` + `@threert/gameplay` on three.js `WebGPURenderer`)
 baselines/electron/        the Electron runtime, only for the baselines
 bench/  tools/  docs/      measurements, build and recording tools, images
 vendor/ThreeRT/            the engine and runtime (submodule)
-build.mjs                  builds apps for a target from their manifests
+build.mjs                  unified dual-renderer builder (`--renderer path|webgpu`) from app manifests
 ```
 
 ### Platforms
@@ -103,7 +104,7 @@ will go, with the renderers ThreeRT has for them:
 
 | Target | Host | Platforms | Renderers | Form factors |
 |---|---|---|---|---|
-| `desktop` | `hosts/desktop` | macOS now; Windows, Linux, SteamOS | `webgpu`, `path` | desktop; handheld (Steam Deck) |
+| `desktop` | `hosts/desktop` (`webgpu`), `hosts/desktop-path` (`path`) | macOS now; Windows, Linux, SteamOS | `webgpu`, `path` | desktop; handheld (Steam Deck) |
 | `ios` | `hosts/ios` | iPhone, iPad | `path` (hardware ray tracing), `webgpu` | phone, tablet |
 | `android` | `hosts/android` | phones, tablets, Android handhelds | `webgpu`, `path` where the GPU traces rays | phone, tablet, handheld |
 | `console` | `hosts/console` | PS3, PS Vita, 3DS | `rsx`, `gxm`, `pica` | tv, handheld |
@@ -130,8 +131,8 @@ form factors it suits; a host adapts input (gamepad, touch) and screen to them.
 | Field | |
 |---|---|
 | `kind` | `pet`, `screensaver`, `overlay`, `app` (an offline path-traced renderer, say), `game`, `tool` |
-| `renderer` | a ThreeRT renderer id, as in `ThreeRT.capabilities`: `webgpu` (raster on the native WebGPU runtime), `path` (path tracing), `rsx` / `gxm` / `pica` (consoles) |
-| `engine` | what the page draws with: `three`, `lite`, ThreeRT's scene DSL |
+| `renderer`, `renderers` | default ThreeRT renderer (`webgpu` or `path`) and optional list of supported renderers for `--renderer` selection |
+| `engine` | what the page draws with: `three`, `lite`, or `threert` (`@threert/scene` + `@threert/gameplay`, runnable on both `path` and `webgpu`) |
 | `targets.<target>` | per platform: `platforms`, the host's window kind (`pet`, `saver`, `overlay`, `window`, `fullscreen`), `bundleId`, and when needed `entitlements`, `plist` keys, native `helpers` (paths inside `targets/<target>/`) |
 | `formFactors` | `desktop`, `phone`, `tablet`, `handheld`, `tv` |
 | `assets`, `skipAssets` | another folder's assets, and what to leave out of them (helmet-three uses the helmet's) |
@@ -155,7 +156,9 @@ tools.
 git clone --recursive https://github.com/threert/examples   # or, in a clone: git submodule update --init
 cd examples
 npm install
-node build.mjs --app --release               # → out/Helmet.app, out/HelmetThree.app, out/Ferris.app, out/IconRemix.app, out/Pocketling.app
+node build.mjs --app --release                                 # builds each app with its default renderer
+node build.mjs <id> --renderer path --app --release            # standalone hardware ray-traced macOS .app (hosts/desktop-path)
+node build.mjs <id> --renderer webgpu --app --release          # standalone three.js WebGPU macOS .app (hosts/desktop)
 open out/Helmet.app
 ```
 
@@ -168,10 +171,11 @@ Icon Remix's demo videos offline (needs ffmpeg).
 | Path | What |
 |---|---|
 | `vendor/ThreeRT` | submodule: [meshy-dev/ThreeRT](https://github.com/meshy-dev/ThreeRT) pinned at `d12248d` — `threert-jsc` (the system JavaScriptCore), `threert-rt` (event loop, timers), `threert-canvas2d`, `threert-webgpu` (`navigator.gpu` over wgpu), `threert-os` (`ThreeRT.os`: the OS's own assets), and the web-platform runtime in JS |
-| `hosts/desktop/` | crate `threert-desktop`: the desktop host the pets share. A transparent, borderless, always-on-top window on every Space; per-pixel click-through (the page answers `__desktop_hit(x, y)`; transparent pixels pass clicks to the desktop); it stays in the background (mouse moves elsewhere on screen never wake it, a click does not activate it; the page takes the keyboard with `desktop.focus()`); a demand-driven frame governor (no frame unless the page asks, none while occluded); input → page; a headless mode for tests and shots. `App.entitlements`: `allow-jit`, without which JavaScriptCore runs interpreter-only |
-| `apps/iconremix/targets/desktop/` | the screensaver's own host for now (a full-screen window at the screen-saver level, `--idle`, and `--record`: offline video on a virtual clock); it becomes the `saver` window kind of `hosts/desktop` |
+| `hosts/desktop/` | crate `threert-desktop` (`wgpu 25`, zero path-tracer crates): the desktop WebGPU host supporting `pet` (transparent, click-through, always on top), `saver`, `overlay`, and standard `window` (`ActivationPolicy::Regular`, opaque titled resizable) modes, plus the generic `threert-desktop-webgpu` binary that reads `host.json` so apps need no per-app Rust crate. `App.entitlements`: `allow-jit`, without which JavaScriptCore runs interpreter-only |
+| `hosts/desktop-path/` | isolated Cargo workspace (`wgpu 30` + `threert-render` `LiveCore` + `GameSession` + `winit`, excluded from root `Cargo.toml`): standalone native desktop host for `--renderer path` hardware ray-traced apps with `--headless WxH --shot out.png` support |
 | `packages/lite/` | lite, a small WebGPU renderer for desktop pets: three's `MeshStandardMaterial` look, pixel for pixel, with render bundles and nothing per frame that did not change |
-| `build.mjs` | bundles the runtime and each app with esbuild into `out/<id>/`, builds the binary, assembles and ad-hoc signs `out/<Name>.app` |
+| `packages/threert-webgpu-adapter/` | runs `@threert/scene` + `@threert/gameplay` apps directly on three.js `WebGPURenderer` inside `hosts/desktop` (GLB loading, PBR textures, RectAreaLight LTC, HDR equirectangular sky, orbit/click/key input) |
+| `build.mjs` | unified dual-renderer builder (`--renderer path|webgpu`): bundles runtime/app with esbuild, builds the matching native host (`hosts/desktop` or `hosts/desktop-path`), and assembles and ad-hoc signs `out/<Name>.app` |
 | `bench/` | the native-vs-Electron harness and its results |
 | `tools/compare-shots.py` | pixel comparison of two sets of shots (lite vs three.js) |
 | `tools/record.mjs` | demo videos from an app's director scripts (`apps/<id>/tests/rec/`), rendered offline with the system's sounds mixed back in |

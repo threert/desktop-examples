@@ -91,8 +91,18 @@ pub fn install(c: Ctx, native: Value, o: &Opts) {
         "scene": o.scene,
         "recording": o.record.is_some(),
         // where the page draws: "pet", "saver" (covering the main screen), "overlay" (the same,
-        // click-through), "window" (a saver's --window) or "headless"
-        "window": if o.headless.is_some() { "headless" } else if crate::spec().window == crate::WindowKind::Pet { "pet" } else if o.window.is_some() { "window" } else if crate::spec().window == crate::WindowKind::Overlay { "overlay" } else { "saver" },
+        // click-through), "window" (a standard app window or a saver's --window) or "headless"
+        "window": if o.headless.is_some() {
+            "headless"
+        } else if crate::spec().window == crate::WindowKind::Window || o.window.is_some() {
+            "window"
+        } else if crate::spec().window == crate::WindowKind::Pet {
+            "pet"
+        } else if crate::spec().window == crate::WindowKind::Overlay {
+            "overlay"
+        } else {
+            "saver"
+        },
         "idle": o.idle,
         // the whole command line after the binary: an app's own flags
         "args": std::env::args().skip(1).collect::<Vec<_>>(),

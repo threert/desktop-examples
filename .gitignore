@@ -1,4 +1,5 @@
 /target/
+/hosts/desktop-path/target/
 /out/
 .env
 .DS_Store
