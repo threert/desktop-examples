@@ -4,14 +4,18 @@
   "title": "ThreeRT Helmet (three.js)",
   "kind": "pet",
   "renderer": "webgpu",
+  "renderers": ["webgpu", "path"],
   "engine": "three",
-  "summary": "The same pet on three.js: lite's pixel reference.",
+  "summary": "The same pet on three.js: lite's pixel reference, and buildable as a standalone hardware path-traced app (--renderer path).",
   "assets": "../helmet/assets",
   "skipAssets": ["studio.pmrem", "astc-4x4-1024"],
   "targets": {
     "desktop": {
       "platforms": ["macos"],
       "window": "pet",
+      "width": 960,
+      "height": 720,
+      "bounces": 4,
       "bundleId": "dev.threert.helmet-three"
     },
     "electron": {}

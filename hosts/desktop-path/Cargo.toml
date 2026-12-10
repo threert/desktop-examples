@@ -13,12 +13,22 @@ description = "Standalone native desktop host for ThreeRT hardware ray-traced (-
 name = "threert-desktop-path"
 path = "src/main.rs"
 
+[[bin]]
+name = "threert-desktop-path-three"
+path = "src/bin/desktop_path_three.rs"
+
 [dependencies]
 threert-render = { path = "../../vendor/ThreeRT/renderer" }
+threert-path = { path = "../../vendor/ThreeRT/path" }
+jsc = { package = "threert-jsc", path = "../../vendor/ThreeRT/runtime/crates/jsc" }
+rt = { package = "threert-rt", path = "../../vendor/ThreeRT/runtime/crates/rt" }
+canvas2d = { package = "threert-canvas2d", path = "../../vendor/ThreeRT/runtime/crates/canvas2d" }
+net = { package = "threert-net", path = "../../vendor/ThreeRT/runtime/crates/net" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 wgpu = "30"
+winit = "0.30"
 
 [profile.release]
 opt-level = 3

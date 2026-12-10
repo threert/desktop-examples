@@ -9,6 +9,9 @@ import { HitMask } from "../../helmet/app/hitmask.ts";
 import { runPet, type Pose, type View } from "../../helmet/app/pet.ts";
 import { CLOSE, SCENE, drawCloseButton } from "../../helmet/app/scene.ts";
 import { loadGlb } from "./glb.ts";
+import { runPath } from "./path.ts";
+
+declare const __THREERT_RENDERER__: "webgpu" | "path" | undefined;
 
 /** three r187's WebGPURenderer.render() (re)starts an internal requestAnimationFrame loop that
  *  never ends: a resting pet would wake every vsync forever. Its per-frame bookkeeping already
@@ -18,6 +21,9 @@ function stopLoop(renderer: THREE.WebGPURenderer) {
 }
 
 async function main() {
+  if (typeof __THREERT_RENDERER__ !== "undefined" && __THREERT_RENDERER__ === "path") {
+    return runPath();
+  }
   const W = window.innerWidth, H = window.innerHeight;
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(window.devicePixelRatio || 1);

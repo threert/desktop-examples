@@ -10,7 +10,8 @@ consoles and handhelds, and for both of its kinds of rendering: raster on WebGPU
 | App | Kind | Renderer | Targets | |
 |---|---|---|---|---|
 | [Helmet](apps/helmet/README.md) | desk pet | webgpu · lite | desktop (macOS) · Electron baseline | the DamagedHelmet as a PBR desk toy |
-| [Helmet (three.js)](apps/helmet-three/README.md) | desk pet | webgpu · three.js | desktop (macOS) · Electron baseline | the same pet on three.js: lite's pixel reference |
+| [Helmet (three.js)](apps/helmet-three/README.md) | desk pet / studio | webgpu, path · three.js | desktop (macOS) · Electron baseline | the same pet on three.js (`--renderer webgpu` pixel reference and `--renderer path` hardware path-traced studio app via `@threert/three`) |
+| [Smart Room RT](apps/smart-room/README.md) | app | path, webgpu · threert | desktop (macOS) | interactive 3D smart living room built with `@threert/scene` + `@threert/gameplay` on both `path` and `webgpu` |
 | [Ferris](apps/ferris/README.md) | desk pet | webgpu · three.js | desktop (macOS) | the Rust crab on a gear stand, skinned and animated (RayMarch's [ferris3d](https://github.com/RayMarch/ferris3d), CC0) |
 | [Icon Remix](apps/iconremix/README.md) | screensaver | webgpu · three.js | desktop (macOS) | an interactive screensaver made of the apps on your Mac |
 | [Pocketling](apps/pocketling/README.md) | desk pet | webgpu · three.js | desktop (macOS) | Kevin Ngo's keychain toy with a little monster on its screen ([upstream](https://github.com/kevintngo/pocketling), MIT) |
@@ -89,7 +90,7 @@ apps/<id>/                 one app, every platform it runs on
     electron/              a baseline: the same app.js in Electron, for measurements
 hosts/<family>/            the native shells that run any app's page on a platform family
   desktop/                 crate threert-desktop (wgpu 25 + threert-jsc + threert-webgpu): macOS `pet`, `saver`, `overlay`, and `window` modes, plus generic `threert-desktop-webgpu` binary
-  desktop-path/            isolated Cargo workspace (wgpu 30 + threert-render LiveCore + GameSession + winit): standalone `--renderer path` desktop host
+  desktop-path/            isolated Cargo workspace (wgpu 30 + threert-render + threert-path): standalone `--renderer path` desktop hosts (`threert-desktop-path` for `@threert/scene`, `threert-desktop-path-three` for vanilla `three.js` + `@threert/three`)
 packages/                  shared JavaScript: `lite` (small WebGPU renderer) and `threert-webgpu-adapter` (`@threert/scene` + `@threert/gameplay` on three.js `WebGPURenderer`)
 baselines/electron/        the Electron runtime, only for the baselines
 bench/  tools/  docs/      measurements, build and recording tools, images
@@ -157,6 +158,8 @@ git clone --recursive https://github.com/threert/examples   # or, in a clone: gi
 cd examples
 npm install
 node build.mjs --app --release                                 # builds each app with its default renderer
+node build.mjs helmet-three --renderer path --app --release    # vanilla Three.js hardware path-traced macOS .app (out/HelmetThree-Path.app)
+node build.mjs helmet-three --renderer webgpu --app --release  # lightweight native Three.js WebGPU macOS .app (out/HelmetThree.app)
 node build.mjs <id> --renderer path --app --release            # standalone hardware ray-traced macOS .app (hosts/desktop-path)
 node build.mjs <id> --renderer webgpu --app --release          # standalone three.js WebGPU macOS .app (hosts/desktop)
 open out/Helmet.app
@@ -170,9 +173,9 @@ Icon Remix's demo videos offline (needs ffmpeg).
 
 | Path | What |
 |---|---|
-| `vendor/ThreeRT` | submodule: [meshy-dev/ThreeRT](https://github.com/meshy-dev/ThreeRT) pinned at `d12248d` — `threert-jsc` (the system JavaScriptCore), `threert-rt` (event loop, timers), `threert-canvas2d`, `threert-webgpu` (`navigator.gpu` over wgpu), `threert-os` (`ThreeRT.os`: the OS's own assets), and the web-platform runtime in JS |
+| `vendor/ThreeRT` | submodule: [meshy-dev/ThreeRT](https://github.com/meshy-dev/ThreeRT) pinned at `36f7ea3` — `threert-jsc` (the system JavaScriptCore), `threert-rt` (event loop, timers), `threert-canvas2d`, `threert-webgpu` (`navigator.gpu` over wgpu), `threert-path` + `@threert/three` (native hardware path-tracing renderer for vanilla Three.js), `threert-os` (`ThreeRT.os`: the OS's own assets), and the web-platform runtime in JS |
 | `hosts/desktop/` | crate `threert-desktop` (`wgpu 25`, zero path-tracer crates): the desktop WebGPU host supporting `pet` (transparent, click-through, always on top), `saver`, `overlay`, and standard `window` (`ActivationPolicy::Regular`, opaque titled resizable) modes, plus the generic `threert-desktop-webgpu` binary that reads `host.json` so apps need no per-app Rust crate. `App.entitlements`: `allow-jit`, without which JavaScriptCore runs interpreter-only |
-| `hosts/desktop-path/` | isolated Cargo workspace (`wgpu 30` + `threert-render` `LiveCore` + `GameSession` + `winit`, excluded from root `Cargo.toml`): standalone native desktop host for `--renderer path` hardware ray-traced apps with `--headless WxH --shot out.png` support |
+| `hosts/desktop-path/` | isolated Cargo workspace (`wgpu 30` + `threert-render` + `threert-path`, excluded from root `Cargo.toml`): standalone native desktop hosts for `--renderer path` hardware ray-traced apps (`threert-desktop-path` for `engine: "threert"` and `threert-desktop-path-three` for vanilla `engine: "three"` via `@threert/three` + JSC), with `--headless WxH --shot out.png` support |
 | `packages/lite/` | lite, a small WebGPU renderer for desktop pets: three's `MeshStandardMaterial` look, pixel for pixel, with render bundles and nothing per frame that did not change |
 | `packages/threert-webgpu-adapter/` | runs `@threert/scene` + `@threert/gameplay` apps directly on three.js `WebGPURenderer` inside `hosts/desktop` (GLB loading, PBR textures, RectAreaLight LTC, HDR equirectangular sky, orbit/click/key input) |
 | `build.mjs` | unified dual-renderer builder (`--renderer path|webgpu`): bundles runtime/app with esbuild, builds the matching native host (`hosts/desktop` or `hosts/desktop-path`), and assembles and ad-hoc signs `out/<Name>.app` |
