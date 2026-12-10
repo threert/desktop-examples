@@ -6,7 +6,8 @@
 //                      zero path-tracer code). Runs `engine: "three"`, `"lite"`, and dual-renderer `engine: "threert"`
 //                      apps via packages/threert-webgpu-adapter.
 //   --renderer path    Standalone hardware ray-traced native app (hosts/desktop-path: isolated Cargo workspace on
-//                      threert-render LiveCore + GameSession + winit, wgpu 30).
+//                      wgpu 30 — `threert-desktop-path` for `engine: "threert"` and `threert-desktop-path-three`
+//                      with `threert-path` + `@threert/three` + JSC for `engine: "three"`).
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import {
@@ -87,6 +88,7 @@ if (!ids.length) {
 // the real path: esbuild resolves three.webgpu.js's own "./three.tsl.js" through symlinks (a worktree's
 // node_modules may be one), and two copies of the node system break shaders (ids collide)
 const threeBuild = realpathSync(join(root, "node_modules", "three", "build"));
+const threeJsm = realpathSync(join(root, "node_modules", "three", "examples", "jsm"));
 const threePlugin = {
   name: "three-webgpu",
   setup(b) {
@@ -94,6 +96,28 @@ const threePlugin = {
     b.onResolve({ filter: /^three$/ }, () => ({ path: join(threeBuild, "three.webgpu.js") }));
     b.onResolve({ filter: /^three\/webgpu$/ }, () => ({ path: join(threeBuild, "three.webgpu.js") }));
     b.onResolve({ filter: /^three\/tsl$/ }, () => ({ path: join(threeBuild, "three.tsl.js") }));
+    b.onResolve({ filter: /^three\/addons\/.+$/ }, (a) => ({
+      path: join(threeJsm, a.path.slice("three/addons/".length)),
+    }));
+  },
+};
+
+const threePathPlugin = {
+  name: "three-path",
+  setup(b) {
+    // standard three.module.js for @threert/three path-traced apps (never pulls in three.webgpu.js)
+    b.onResolve({ filter: /^three$/ }, () => ({ path: join(threeBuild, "three.module.js") }));
+    b.onResolve({ filter: /^three\/webgpu$/ }, () => ({ path: "three-webgpu-shim", namespace: "three-path" }));
+    b.onLoad({ filter: /^three-webgpu-shim$/, namespace: "three-path" }, () => ({
+      contents: `export * from "three"; export const WebGPURenderer = undefined;`,
+      resolveDir: root,
+    }));
+    b.onResolve({ filter: /^three\/addons\/.+$/ }, (a) => ({
+      path: join(threeJsm, a.path.slice("three/addons/".length)),
+    }));
+    b.onResolve({ filter: /^three\/examples\/jsm\/.+$/ }, (a) => ({
+      path: join(threeJsm, a.path.slice("three/examples/jsm/".length)),
+    }));
   },
 };
 
@@ -108,6 +132,9 @@ const threertPackagesPlugin = {
     }));
     b.onResolve({ filter: /^@threert\/voxel$/ }, () => ({
       path: join(vendor, "packages", "voxel", "src", "index.ts"),
+    }));
+    b.onResolve({ filter: /^@threert\/three$/ }, () => ({
+      path: join(vendor, "packages", "three", "src", "index.ts"),
     }));
   },
 };
@@ -133,6 +160,25 @@ async function ensureWebGpuRuntime() {
     logLevel: "warning",
   });
   runtimeBuilt = true;
+}
+
+let pathRuntimeBuilt = false;
+const pathRuntime = join(root, "out", "runtime-path.js");
+async function ensurePathRuntime() {
+  if (pathRuntimeBuilt) return;
+  mkdirSync(join(root, "out"), { recursive: true });
+  await build({
+    entryPoints: [join(vendor, "path", "js", "index.ts")],
+    bundle: true,
+    format: "iife",
+    platform: "neutral",
+    target: "es2022",
+    minify: true,
+    legalComments: "none",
+    outfile: pathRuntime,
+    logLevel: "warning",
+  });
+  pathRuntimeBuilt = true;
 }
 
 function writeInfoPlist(bundle, { name, title, bundleId, executable, isBackgroundUi, iconFile, extraPlist, disableLargeCache }) {
@@ -179,31 +225,62 @@ for (const id of ids) {
   const isBackgroundUi = winKind !== "window";
   const profile = flags.has("--release") ? "release" : "debug";
 
+  const rendererDefine = { __THREERT_RENDERER__: JSON.stringify(renderer) };
+
   if (renderer === "path") {
     // ---------------- PATH TRACER BUILD (hosts/desktop-path) ----------------
+    const isThree = app.engine === "three";
+    const isThreeRT = app.engine === "threert";
+    if (!isThree && !isThreeRT) {
+      console.error(`${id} (engine: ${app.engine}) cannot be built with --renderer path`);
+      process.exit(1);
+    }
+
     const out = join(root, "out", `${id}-path`);
+    rmSync(out, { recursive: true, force: true });
     mkdirSync(out, { recursive: true });
     const entry = join(here, "app", "main.ts");
-    await build({
-      stdin: {
-        contents: [
-          `import mod from ${JSON.stringify(entry)};`,
-          `import { defineGame, installNodeHost } from "@threert/gameplay";`,
-          `installNodeHost(typeof mod === "function" ? defineGame({ state: {}, setup: () => mod(), handlers: {} }) : mod);`,
-        ].join("\n"),
-        resolveDir: root,
-        sourcefile: "threert-path-entry.ts",
-      },
-      bundle: true,
-      format: "iife",
-      platform: "neutral",
-      target: "es2022",
-      minifySyntax: !flags.has("--debug"),
-      legalComments: "none",
-      plugins: [threertPackagesPlugin],
-      outfile: join(out, "game.js"),
-      logLevel: "warning",
-    });
+
+    if (isThree) {
+      await ensurePathRuntime();
+      copyFileSync(pathRuntime, join(out, "runtime.js"));
+      await build({
+        entryPoints: [entry],
+        bundle: true,
+        format: "iife",
+        platform: "browser",
+        target: "es2022",
+        mainFields: ["module", "main"],
+        define: rendererDefine,
+        minify: !flags.has("--debug"),
+        legalComments: "none",
+        plugins: [threePathPlugin, threertPackagesPlugin],
+        outfile: join(out, "app.js"),
+        logLevel: "warning",
+      });
+    } else {
+      await build({
+        stdin: {
+          contents: [
+            `import mod from ${JSON.stringify(entry)};`,
+            `import { defineGame, installNodeHost } from "@threert/gameplay";`,
+            `installNodeHost(typeof mod === "function" ? defineGame({ state: {}, setup: () => mod(), handlers: {} }) : mod);`,
+          ].join("\n"),
+          resolveDir: root,
+          sourcefile: "threert-path-entry.ts",
+        },
+        bundle: true,
+        format: "iife",
+        platform: "neutral",
+        target: "es2022",
+        define: rendererDefine,
+        minifySyntax: !flags.has("--debug"),
+        legalComments: "none",
+        plugins: [threertPackagesPlugin],
+        outfile: join(out, "game.js"),
+        logLevel: "warning",
+      });
+    }
 
     const assets = join(here, app.assets ?? "assets");
     const skip = app.skipAssets ?? [];
@@ -224,19 +301,24 @@ for (const id of ids) {
       JSON.stringify(
         {
           id,
-          name: app.name,
+          name: bundleName,
           title: app.title ?? app.name,
-          width: t.width ?? 1280,
-          height: t.height ?? 720,
+          width: t.pathWidth ?? t.width ?? 1280,
+          height: t.pathHeight ?? t.height ?? 720,
           fps: t.fps ?? 60,
           bounces: t.bounces ?? 4,
           scale: t.scale ?? null,
+          assets: "assets",
         },
         null,
         2
       ) + "\n"
     );
-    console.log(`[${id}:path] js: game.js ${kib(join(out, "game.js"))}`);
+    if (isThree) {
+      console.log(`[${id}:path] js: runtime.js ${kib(join(out, "runtime.js"))}, app.js ${kib(join(out, "app.js"))}`);
+    } else {
+      console.log(`[${id}:path] js: game.js ${kib(join(out, "game.js"))}`);
+    }
 
     if (!flags.has("--app")) {
       builtSummary.push(`${id}:path`);
@@ -244,11 +326,12 @@ for (const id of ids) {
     }
 
     const hostDir = join(root, "hosts", "desktop-path");
-    execFileSync("cargo", ["build", ...(profile === "release" ? ["--release"] : [])], {
+    const binName = isThree ? "threert-desktop-path-three" : "threert-desktop-path";
+    execFileSync("cargo", ["build", "--bin", binName, ...(profile === "release" ? ["--release"] : [])], {
       cwd: hostDir,
       stdio: "inherit",
     });
-    const bin = join(hostDir, "target", profile, "threert-desktop-path");
+    const bin = join(hostDir, "target", profile, binName);
     const bundle = join(root, "out", `${bundleName}.app`);
     rmSync(bundle, { recursive: true, force: true });
     const res = join(bundle, "Contents", "Resources");
@@ -262,12 +345,21 @@ for (const id of ids) {
       title: app.title ?? app.name,
       bundleId: isOverride ? `${t.bundleId}.path` : t.bundleId,
       executable: id,
-      isBackgroundUi,
+      // path-traced desktop apps open a standard interactive window in the Dock
+      isBackgroundUi: isThree ? false : isBackgroundUi,
       iconFile: t.icon,
       extraPlist: t.plist,
       disableLargeCache: false,
     });
-    execFileSync("codesign", ["--force", "--sign", "-", bundle], { stdio: "inherit" });
+    if (isThree) {
+      // threert-jsc needs allow-jit for JavaScriptCore JIT tiers
+      const ent = t.entitlements ? join(tdir, t.entitlements) : join(root, "hosts", "desktop", "App.entitlements");
+      const sign = (p) => execFileSync("codesign", ["--force", "--sign", "-", "--entitlements", ent, p], { stdio: "inherit" });
+      sign(bundle);
+      sign(bin);
+    } else {
+      execFileSync("codesign", ["--force", "--sign", "-", bundle], { stdio: "inherit" });
+    }
     const du = execFileSync("du", ["-sk", bundle]).toString().split("\t")[0];
     console.log(`[${id}:path] ${bundle} (${(Number(du) / 1024).toFixed(2)} MiB on disk, ${profile})`);
     builtSummary.push(`${id}:path`);
@@ -302,6 +394,7 @@ for (const id of ids) {
       platform: "browser",
       target: "es2022",
       mainFields: ["module", "main"],
+      define: rendererDefine,
       minify: !flags.has("--debug"),
       legalComments: "none",
       plugins: [threePlugin, threertPackagesPlugin],
@@ -316,9 +409,10 @@ for (const id of ids) {
       platform: "browser",
       target: "es2022",
       mainFields: ["module", "main"],
+      define: rendererDefine,
       minify: !flags.has("--debug"),
       legalComments: "none",
-      plugins: [threePlugin],
+      plugins: [threePlugin, threertPackagesPlugin],
       outfile: join(out, "app.js"),
       logLevel: "warning",
     });

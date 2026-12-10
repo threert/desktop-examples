@@ -14,7 +14,10 @@
     ],
     "types": [
       "@webgpu/types"
-    ]
+    ],
+    "paths": {
+      "@threert/three": ["../../vendor/ThreeRT/packages/three/src/index.ts"]
+    }
   },
   "include": [
     "./app/**/*.ts",
