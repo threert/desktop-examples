@@ -1,0 +1,23 @@
+{
+  "id": "smart-room",
+  "name": "SmartRoom",
+  "title": "Smart Room RT",
+  "kind": "app",
+  "engine": "threert",
+  "renderer": "path",
+  "renderers": ["path", "webgpu"],
+  "window": "window",
+  "summary": "Interactive 3D smart living room built with @threert/scene + @threert/gameplay: builds as a standalone hardware ray-traced app (--renderer path) or native three.js WebGPU app (--renderer webgpu) from the exact same source.",
+  "targets": {
+    "desktop": {
+      "platforms": ["macos"],
+      "window": "window",
+      "width": 1280,
+      "height": 720,
+      "fps": 60,
+      "bounces": 4,
+      "bundleId": "dev.threert.smart-room"
+    }
+  },
+  "formFactors": ["desktop"]
+}
